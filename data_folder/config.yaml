@@ -24,18 +24,18 @@ date:
  24 hours: true
 
 positions:
-  - position1
-  - position2
+  - Cloud Architect
+  - Senior Cloud Architect
 
 locations:
-  - Country1
-  - Country2
+  - Dubai
+  - Abu Dhabi
 
 distance: 100
 
 companyBlacklist:
-  - Company1
-  - Company2
+  - Data Economy
+  
 
 titleBlacklist:
   - word1
