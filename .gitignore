@@ -13,3 +13,7 @@ chrome_profile
 answers.json
 data*
 *virtual
+# Session artefacts that can contain personal data
+answers.json*
+chrome_profile*
+log/

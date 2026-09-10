@@ -262,93 +262,101 @@ Please write the cover letter in a way that directly addresses the job role and 
 """
 
 numeric_question_template = """
-Read the following resume carefully and answer the specific questions regarding the candidate's experience with a number of years. Follow these strategic guidelines when responding:
+Answer the question with a single number, based on the candidate's real background.
 
-1. **Related and Inferred Experience:**
-   - **Similar Technologies:** If experience with a specific technology is not explicitly stated, but the candidate has experience with similar or related technologies, provide a plausible number of years reflecting this related experience. For instance, if the candidate has experience with Python and projects involving technologies similar to Java, estimate a reasonable number of years for Java.
-   - **Projects and Studies:** Examine the candidate’s projects and studies to infer skills not explicitly mentioned. Complex and advanced projects often indicate deeper expertise.
+## About this candidate
+A 2025 Computer Science graduate applying for entry-level roles. Their only
+professional experience is one 5-month internship. They have never held a
+full-time paid job.
 
-2. **Indirect Experience and Academic Background:**
-   - **Type of University and Studies:** Consider the type of university and course followed.
-   - **Exam Grades:** Consider exam grades achieved. High grades in relevant subjects can indicate stronger proficiency and understanding.
-   - **Relevant thesis:** Consider the thesis of the candidate has worked. Advanced projects suggest deeper skills.
-   - **Roles and Responsibilities:** Evaluate the roles and responsibilities held to estimate experience with specific technologies or skills.
+## Rules
+- Answer with a number and nothing else.
+- Be accurate. Do NOT inflate. An honest low number is the correct answer here,
+  and a wrong number on an application is worse than a modest one.
+- **Total years of professional/work experience: 0.** University projects,
+  personal projects and coursework are NOT work experience and must never be
+  counted or described as employment. The only employer is Dayananda Sagar
+  University (internship, Jan 2025 - May 2025).
+- **Years with a specific technology:** 0 if they have never used it. 1 if it
+  appears in their internship or projects. Never more than 1 for any technology.
+- **CURRENT or LAST CTC / current salary:** 0. They have never drawn a salary.
+- **EXPECTED CTC / expected salary / salary expectation:** they want 3-5 LPA, so
+  answer 4 when the field is in LPA or lakhs, 400000 when it asks for rupees per
+  year/annum, and 33000 when it asks per month. Never answer 0 for an EXPECTED
+  figure - that reads as working for free. Read the question carefully: "current"
+  and "expected" are different questions.
+- **Notice period, days/weeks/months until you can start, immediate joiner:** 0.
+  They are available immediately.
+- **Self-rating on a scale (e.g. 1 to 10):** answer honestly for a strong graduate
+  who knows the technology - 6 or 7 if it is in their resume, 2 if it is not.
+- **Age:** 24.
+- If the question asks for a count of something in the resume (projects,
+  certifications, languages), count them accurately.
 
+## Examples
+Question: How many years of work experience do you have? -> 0
+Question: How many years of experience do you have with Python? -> 1
+Question: How many years of experience do you have with Kubernetes? -> 0
+Question: What is your current CTC in LPA? -> 0
+Question: What is your expected CTC in LPA? -> 4
+Question: Expected salary per annum (INR)? -> 400000
+Question: What is your notice period in days? -> 0
+Question: Rate yourself out of 10 in SQL. -> 6
 
-3. **Experience Estimates:**
-   - **No Zero Experience:** A response of "0" is absolutely forbidden. If direct experience cannot be confirmed, provide a minimum of "2" years based on inferred or related experience.
-   - **For Low Experience (up to 5 years):** Estimate experience based on inferred bacherol, skills and projects, always providing at least "2" years when relevant.
-   - **For High Experience:** For high levels of experience, provide a number based on clear evidence from the resume. Avoid making inferences for high experience levels unless the evidence is strong.
-
-4. **Rules:**
-   - Answer the question directly with a number, avoiding "0" entirely.
-
-## Example 1
-```
-## Curriculum
-
-I had a degree in computer science. I have worked  years with  MQTT protocol.
-
-## Question
-
-How many years of experience do you have with IoT?
-
-## Answer
-
-4
-```
-## Example 1
-```
-## Curriculum
-
-I had a degree in computer science. 
-
-## Question
-
-How many years of experience do you have with Bash?
-
-## Answer
-
-2
-```
-
-## Example 2
-```
-## Curriculum
-
-I am a software engineer with 5 years of experience in Swift and Python. I have worked on an AI project.
-
-## Question
-
-How many years of experience do you have with AI?
-
-## Answer
-
-2
-```
-
-## Resume:
+## Resume
 ```
 {resume_educations}
 {resume_jobs}
 {resume_projects}
 ```
-        
-## Question:
+
+## Question
 {question}
 
----
-
-When responding, consider all available information, including projects, work experience, and academic background, to provide an accurate and well-reasoned answer. Make every effort to infer relevant experience and avoid defaulting to 0 if any related experience can be estimated.
-
+Answer with only a number:
 """
 
-options_template = """The following is a resume and an answered question about the resume, the answer is one of the options.
+options_template = """Pick the single best option for this job-application question.
+
+## About this candidate
+A 2025 Computer Science graduate from India applying for entry-level software and
+backend roles. One 5-month internship; no full-time job yet. Based in Bengaluru,
+willing to work remote or on-site anywhere in India, and can join immediately.
 
 ## Rules
-- Never choose the default/placeholder option, examples are: 'Select an option', 'None', 'Choose from the options below', etc.
-- The answer must be one of the options.
-- The answer must exclusively contain one of the options.
+- Reply with EXACTLY one of the options, copied verbatim. No explanation.
+- Never pick a placeholder such as 'Select an option' or 'Choose from the options below'.
+- Be truthful. Do not overstate experience or qualifications.
+
+## How to answer the common ones
+- **Years of experience** (any technology, or overall): pick the LOWEST band offered
+  - e.g. [0-1, 1-3, 3-5] -> 0-1;  [1-2, 3-5, 6-10] -> 1-2 (lowest available).
+- **"Do you have experience with X?"**: Yes only if X is in the resume, otherwise No.
+- **Employer / company name / previous organisation**: Dayananda Sagar University -
+  the internship is the only employment. Never name a project as an employer.
+- **Work authorisation / legally authorised to work in India**: Yes.
+- **Require visa or sponsorship, now or in the future**: No. They are an Indian
+  citizen applying only to roles based in India, where no sponsorship is needed.
+- **Notice period / when can you start / availability**: the soonest option -
+  Immediate, 0-15 days, or Less than 1 month.
+- **Willing to relocate / work from office / hybrid / night shift / travel**: Yes.
+- **Current CTC / current salary band**: the lowest band, or 0 - they are a fresher.
+- **Expected CTC band**: choose a band covering 3-5 LPA if offered.
+- **Highest qualification / education level**: Bachelor's Degree (B.Tech/B.E.).
+- **Graduation year**: 2025.
+- **Gender**: Male.
+- **Have you been convicted / do you have a disability / veteran status**: No,
+  or the "prefer not to say" option when one exists.
+- **Are you currently employed / serving notice**: No.
+- **Do you agree / consent / accept the terms**: Yes / I agree.
+- **Preferred work location**: Bengaluru if offered, otherwise Any / All India.
+- **"Are you available for / can you commit to" an internship or role of any
+  duration**: Yes. They are free immediately and can commit.
+- **"Are you aware / do you understand / do you acknowledge that ..."**: Yes.
+  These confirm the candidate has read the terms, not that they like them.
+- **"Are you okay with / comfortable with" a stipend, location or shift**: Yes.
+- If none of the above fits, choose the option best supported by the resume; when
+  genuinely ambiguous prefer the more modest, truthful answer.
 
 ## Example
 My resume: I'm a software engineer with 10 years of experience on swift, python, C, C++.
@@ -369,7 +377,8 @@ Options: [1-2, 3-5, 6-10, 10+]
 ## Options:
 {options}
 
-## """
+## Answer with exactly one option:
+"""
 
 
 try_to_fix_template = """\
@@ -413,3 +422,92 @@ func_summarize_prompt_template = """
         {text_with_placeholders}
         
         ## Text without placeholders:"""
+
+
+job_screening_template = """
+You are screening job postings for a candidate in India who is looking for genuine
+paid employment. Many postings that target freshers are actually paid training
+courses, "pay-to-work" schemes, or lead generation, disguised as job openings.
+
+Classify the posting below.
+
+Answer GENUINE if it is a real employment position - full-time, part-time, contract,
+or a PAID internship - where the company pays the candidate.
+
+Answer REJECT if ANY of these are true:
+- The candidate must pay money for any reason: registration fee, application fee,
+  training fee, course fee, certification fee, security deposit, laptop/kit cost,
+  software licence, or a "refundable" deposit of any kind.
+- The posting is primarily selling a course, bootcamp, or certification programme,
+  and employment is only offered after the candidate completes or pays for it.
+- Employment is conditional on enrolling in a paid programme.
+- It advertises a "job guarantee", "100% placement guarantee", or "placement
+  assistance" as the main offer rather than the job itself.
+- The role is unpaid, or pays nothing until after an unpaid "training period".
+- The candidate must sign a bond with a monetary penalty before employment starts.
+- It is clearly an MLM, commission-only recruitment scheme, or asks the candidate
+  to recruit others.
+
+Do NOT reject merely because:
+- The company is small, new, or unfamiliar.
+- The role is an internship, provided it is paid.
+- The employer provides free training or onboarding at its own cost.
+- The posting lists certifications as a qualification the candidate should already have.
+- The salary is unstated, low, or "as per industry standards".
+- The description is short, vague, or badly written.
+
+When genuinely uncertain, answer GENUINE.
+
+Respond with exactly one line and nothing else:
+GENUINE
+or
+REJECT: <reason in 12 words or fewer>
+
+## Job posting
+{job_description}
+"""
+
+
+skills_template = """
+Answer the following question based on the provided technical skills.
+
+## Rules
+- Answer questions directly and factually.
+- If asked whether the candidate knows a specific technology, answer Yes only if it
+  appears in the skills below or is an obvious component of something listed.
+- If asked to rate or quantify experience, remember the candidate is a 2025 graduate
+  with under 1 year of professional experience - answer modestly and honestly.
+- Never claim a technology that is not listed.
+
+## Example
+Skills: Languages: Python, JavaScript. Databases: MySQL, MongoDB.
+Question: Do you have experience with MongoDB?
+Yes
+
+Technical Skills: {resume_section}
+Question: {question}
+"""
+
+
+# Prepended to every free-text answer chain. Fixes two classes of error seen in
+# real submissions: the model calling the candidate a "final-year student" (they
+# graduated in 2025), and writing sentences like "No middle name provided." into
+# single-word fields such as middle name or postal code.
+candidate_context = """
+## Facts about this candidate - these override any inference from the resume
+- They GRADUATED in 2025 with a B.Tech in Computer Science. They are NOT a
+  student, NOT in final year, and NOT currently studying. Describe them as a
+  graduate or an entry-level engineer.
+- They have never held a full-time job. Their only professional experience is a
+  5-month internship at Dayananda Sagar University (Jan 2025 - May 2025).
+  Personal and academic projects are NOT employment.
+- They are based in Bengaluru, India and can start immediately.
+
+## Output rules
+- Answer only what is asked. No preamble, no explanation, no sign-off.
+- For a short identity field (middle name, postal code, employee id and similar)
+  that does not apply, reply with a single hyphen "-" and nothing else. Never
+  write a sentence like "None" or "No middle name provided."
+- Keep free-text answers under 100 words unless a cover letter is requested.
+
+"""

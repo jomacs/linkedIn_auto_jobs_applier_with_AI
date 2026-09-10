@@ -12,6 +12,13 @@ class SelfIdentification:
 
 @dataclass
 class LegalAuthorization:
+    # Listed first so it is the most prominent answer to any generic
+    # "do you require sponsorship?" question on an India-based posting.
+    requires_sponsorship: str
+    india_work_authorization: str
+    legally_allowed_to_work_in_india: str
+    requires_india_visa: str
+    requires_india_sponsorship: str
     eu_work_authorization: str
     us_work_authorization: str
     requires_us_visa: str
@@ -38,6 +45,15 @@ class Availability:
 class SalaryExpectations:
     salary_range_usd: str
 
+class Skills(dict):
+    """Technical skills, kept as a free-form category -> list mapping.
+
+    Deliberately not a fixed-field dataclass: categories change as the resume
+    changes, and a schema here would mean editing Python to add a skill.
+    """
+    def __str__(self):
+        return "\n".join(f"{key.replace('_', ' ').title()}: {value}" for key, value in self.items())
+
 @dataclass
 class JobApplicationProfile:
     self_identification: SelfIdentification
@@ -45,6 +61,7 @@ class JobApplicationProfile:
     work_preferences: WorkPreferences
     availability: Availability
     salary_expectations: SalaryExpectations
+    skills: Skills
 
     def __init__(self, yaml_str: str):
         try:
@@ -117,6 +134,12 @@ class JobApplicationProfile:
         except Exception as e:
             raise RuntimeError("An unexpected error occurred while processing salary_expectations.") from e
 
+        # Process skills - optional, so an older plain_text_resume.yaml still loads.
+        skills_data = data.get('skills') or {}
+        if not isinstance(skills_data, dict):
+            raise TypeError("'skills' must be a mapping of category to skill list.")
+        self.skills = Skills(skills_data)
+
         # Process additional fields
 
 
@@ -129,4 +152,5 @@ class JobApplicationProfile:
                 f"Legal Authorization:\n{format_dataclass(self.legal_authorization)}\n\n"
                 f"Work Preferences:\n{format_dataclass(self.work_preferences)}\n\n"
                 f"Availability: {self.availability.notice_period}\n\n"
-                f"Salary Expectations: {self.salary_expectations.salary_range_usd}\n\n")
+                f"Salary Expectations: {self.salary_expectations.salary_range_usd}\n\n"
+                f"Technical Skills:\n{self.skills}\n\n")

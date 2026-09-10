@@ -1,6 +1,7 @@
 import os
 import re
 import sys
+from datetime import datetime
 from pathlib import Path
 import yaml
 import click
@@ -9,7 +10,7 @@ from selenium.webdriver.chrome.service import Service as ChromeService
 from webdriver_manager.chrome import ChromeDriverManager
 from selenium.common.exceptions import WebDriverException, TimeoutException
 from lib_resume_builder_AIHawk import Resume,StyleManager,FacadeManager,ResumeGenerator
-from src.utils import chromeBrowserOptions
+from src.utils import chromeBrowserOptions, chromeProfilePath
 from src.gpt import GPTAnswerer
 from src.linkedIn_authenticator import LinkedInAuthenticator
 from src.linkedIn_bot_facade import LinkedInBotFacade
@@ -88,22 +89,39 @@ class ConfigValidator:
         if parameters['distance'] not in approved_distances:
             raise ConfigError(f"Invalid distance value in config file {config_yaml_path}. Must be one of: {approved_distances}")
 
-        for blacklist in ['companyBlacklist', 'titleBlacklist']:
-            if not isinstance(parameters.get(blacklist), list):
-                raise ConfigError(f"'{blacklist}' must be a list in config file {config_yaml_path}")
-            if parameters[blacklist] is None:
+        for blacklist in ['companyBlacklist', 'titleBlacklist', 'descriptionBlacklist']:
+            if parameters.get(blacklist) is None:
                 parameters[blacklist] = []
+            if not isinstance(parameters[blacklist], list):
+                raise ConfigError(f"'{blacklist}' must be a list in config file {config_yaml_path}")
+
+        # Optional keys - defaulted here so older config files keep working.
+        parameters['llmProvider'] = str(parameters.get('llmProvider') or 'openai').strip().lower()
+        parameters['llmModel'] = parameters.get('llmModel') or None
+        parameters['llmBaseUrl'] = parameters.get('llmBaseUrl') or None
+        parameters['aiJobScreening'] = bool(parameters.get('aiJobScreening', False))
 
         return parameters
 
 
 
     @staticmethod
-    def validate_secrets(secrets_yaml_path: Path) -> tuple:
+    def validate_secrets(secrets_yaml_path: Path, llm_provider: str) -> tuple:
         secrets = ConfigValidator.validate_yaml_file(secrets_yaml_path)
-        mandatory_secrets = ['email', 'password', 'openai_api_key']
 
-        for secret in mandatory_secrets:
+        # Only the key for the provider selected in config.yaml is required.
+        # ollama runs locally and needs no key at all.
+        key_names = {'openai': 'openai_api_key', 'gemini': 'gemini_api_key', 'ollama': None,
+                     'openai_compatible': 'llm_api_key'}
+        if llm_provider not in key_names:
+            raise ConfigError(f"Invalid 'llmProvider': {llm_provider!r}. Must be one of: {', '.join(key_names)}")
+        api_key_name = key_names[llm_provider]
+        if api_key_name is None:
+            if not ConfigValidator.validate_email(secrets.get('email', '')):
+                raise ConfigError(f"Invalid email format in secrets file {secrets_yaml_path}.")
+            return secrets['email'], str(secrets['password']), ''
+
+        for secret in ['email', 'password', api_key_name]:
             if secret not in secrets:
                 raise ConfigError(f"Missing secret '{secret}' in file {secrets_yaml_path}")
 
@@ -111,10 +129,13 @@ class ConfigValidator:
             raise ConfigError(f"Invalid email format in secrets file {secrets_yaml_path}.")
         if not secrets['password']:
             raise ConfigError(f"Password cannot be empty in secrets file {secrets_yaml_path}.")
-        if not secrets['openai_api_key']:
-            raise ConfigError(f"OpenAI API key cannot be empty in secrets file {secrets_yaml_path}.")
+        api_key = secrets[api_key_name]
+        if not api_key or str(api_key).startswith('PUT_YOUR_'):
+            raise ConfigError(
+                f"'{api_key_name}' is not set in {secrets_yaml_path}. "
+                f"config.yaml selects llmProvider: {llm_provider}, so that key is required.")
 
-        return secrets['email'], str(secrets['password']), secrets['openai_api_key']
+        return secrets['email'], str(secrets['password']), str(api_key)
 
 class FileManager:
     @staticmethod
@@ -150,22 +171,58 @@ class FileManager:
 
         return result
 
+def _launch_chrome() -> webdriver.Chrome:
+    service = ChromeService(ChromeDriverManager().install())
+    return webdriver.Chrome(service=service, options=chromeBrowserOptions())
+
+
 def init_browser() -> webdriver.Chrome:
     try:
-        options = chromeBrowserOptions()
-        service = ChromeService(ChromeDriverManager().install())
-        return webdriver.Chrome(service=service, options=options)
+        return _launch_chrome()
+    except WebDriverException as e:
+        if 'session not created' not in str(e).lower():
+            raise RuntimeError(f"Failed to initialize browser: {e}")
+
+        # Chrome corrupts its profile when the process is killed mid-write - which
+        # happens on every Ctrl+C. Quarantine it (never delete: it holds the login
+        # session) and retry once with a clean one.
+        profile_root = Path(chromeProfilePath).parent
+        if not profile_root.exists():
+            raise RuntimeError(f"Failed to initialize browser: {e}")
+
+        backup = profile_root.with_name(f"{profile_root.name}_corrupt_{datetime.now():%Y%m%d_%H%M%S}")
+        try:
+            profile_root.rename(backup)
+        except OSError as rename_error:
+            raise RuntimeError(
+                f"Chrome failed to start and its profile at {profile_root} could not be moved "
+                f"({rename_error}). Close every Chrome window and try again.")
+
+        print(f"Chrome profile looked corrupt. Moved it to {backup.name} and starting fresh.")
+        print("You will need to log in to LinkedIn manually once more.")
+        try:
+            return _launch_chrome()
+        except Exception as retry_error:
+            raise RuntimeError(f"Failed to initialize browser even with a clean profile: {retry_error}")
     except Exception as e:
         raise RuntimeError(f"Failed to initialize browser: {str(e)}")
 
-def create_and_run_bot(email: str, password: str, parameters: dict, openai_api_key: str):
+def create_and_run_bot(email: str, password: str, parameters: dict, api_key: str):
     try:
+        llm_provider = parameters['llmProvider']
+        # The resume-builder library hardcodes ChatOpenAI. It is only reached when no
+        # --resume PDF was supplied, so fail loudly here instead of on a 401 mid-run.
+        if llm_provider != 'openai' and 'resume' not in parameters['uploads']:
+            raise ConfigError(
+                f"llmProvider is '{llm_provider}', but AI resume generation only supports OpenAI. "
+                "Pass your own PDF with --resume, or set llmProvider: openai in config.yaml.")
+
         style_manager = StyleManager()
         resume_generator = ResumeGenerator()
         with open(parameters['uploads']['plainTextResume'], "r", encoding='utf-8') as file:
             plain_text_resume = file.read()
         resume_object = Resume(plain_text_resume)
-        resume_generator_manager = FacadeManager(openai_api_key, style_manager, resume_generator, resume_object, Path("data_folder/output"))
+        resume_generator_manager = FacadeManager(api_key, style_manager, resume_generator, resume_object, Path("data_folder/output"))
         os.system('cls' if os.name == 'nt' else 'clear')
         resume_generator_manager.choose_style()
         os.system('cls' if os.name == 'nt' else 'clear')
@@ -175,7 +232,9 @@ def create_and_run_bot(email: str, password: str, parameters: dict, openai_api_k
         browser = init_browser()
         login_component = LinkedInAuthenticator(browser)
         apply_component = LinkedInJobManager(browser)
-        gpt_answerer_component = GPTAnswerer(openai_api_key)
+        gpt_answerer_component = GPTAnswerer(
+            api_key, provider=llm_provider, model_name=parameters.get('llmModel'),
+            base_url=parameters.get('llmBaseUrl'))
         bot = LinkedInBotFacade(login_component, apply_component)
         bot.set_secrets(email, password)
         bot.set_job_application_profile_and_resume(job_application_profile_object, resume_object)
@@ -183,6 +242,8 @@ def create_and_run_bot(email: str, password: str, parameters: dict, openai_api_k
         bot.set_parameters(parameters)
         bot.start_login()
         bot.start_apply()
+    except ConfigError:
+        raise  # already a clear, actionable message - don't bury it in a RuntimeError
     except WebDriverException as e:
         print(f"WebDriver error occurred: {e}")
     except Exception as e:
@@ -197,12 +258,12 @@ def main(resume: Path = None):
         secrets_file, config_file, plain_text_resume_file, output_folder = FileManager.validate_data_folder(data_folder)
         
         parameters = ConfigValidator.validate_config(config_file)
-        email, password, openai_api_key = ConfigValidator.validate_secrets(secrets_file)
-        
+        email, password, api_key = ConfigValidator.validate_secrets(secrets_file, parameters['llmProvider'])
+
         parameters['uploads'] = FileManager.file_paths_to_dict(resume, plain_text_resume_file)
         parameters['outputFileDirectory'] = output_folder
-        
-        create_and_run_bot(email, password, parameters, openai_api_key)
+
+        create_and_run_bot(email, password, parameters, api_key)
     except ConfigError as ce:
         print(f"Configuration error: {str(ce)}")
         print("Refer to the configuration guide for troubleshooting: https://github.com/feder-cr/LinkedIn_AIHawk_automatic_job_application/blob/main/readme.md#configuration")
