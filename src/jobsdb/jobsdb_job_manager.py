@@ -25,7 +25,12 @@ class JobsDBJobManager:
         self.base_url: str = "https://hk.jobsdb.com"
         self.search_path: str = "/hk/search-jobs"
         self.last_search_url: str = ""
-    
+
+        # JobsDB does not use the AI resume generator; the LinkedIn-style
+        # resume_generator_manager stays None. Initialize it so
+        # _create_easy_applier_component() never raises AttributeError.
+        self.resume_generator_manager = None
+
     def set_parameters(self, parameters):
         # Minimal parameter setup for JobsDB
         self.parameters = parameters

@@ -170,7 +170,7 @@ class JobsDBAuthenticator(BaseAuthenticator):
             # Find and click the send code button
             button_selectors = [
                 'button[type="submit"]',
-                'button[data-cy="login"]'
+                'button[data-cy="login"]',
                 '.continue-button',
                 'button:contains("Email me a sign in code")',
                 'button:contains("sign in code")',
@@ -230,17 +230,11 @@ class JobsDBAuthenticator(BaseAuthenticator):
             print("⏳ Waiting for verification code input...")
             print("(Timeout: 5 minutes)")
             
-            # Monitor for URL changes or login indicators
+            # Monitor for the URL leaving the SEEK login domain (successful login).
+            # NOTE: do NOT call self.is_logged_in() inside this poll — it navigates
+            # the browser, which would disrupt the user while they type the code.
             WebDriverWait(self.driver, 300).until(  # 300 seconds = 5 minutes
-                lambda driver: (
-                    # Check if URL changed (indicating successful verification)
-                    driver.current_url != current_url or
-                    # Check if we're on logged-in pages
-                    any(indicator in driver.current_url.lower() 
-                        for indicator in ["profile", "member", "dashboard", "feed"]) or
-                    # Check for logged-in indicators on page
-                    self.is_logged_in()
-                )
+                lambda driver: "login.seek.com" not in driver.current_url.lower()
             )
             
             print("✅ Verification completed successfully!")

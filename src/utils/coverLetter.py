@@ -51,55 +51,46 @@ class CoverLetterPDF:
         out_dir = Path(out_dir).resolve()
         out_dir.mkdir(parents=True, exist_ok=True)
         output_pdf = out_dir / f"{target_name}.pdf"
-
-        wdReplaceAll = 2 # means replace all occurrences, 1 means replace only first occurrence
-        wdFormatPDF  = 17 # save as pdf format, 16 means save as docx format
+        wdFormatPDF = 17
         print(replacements)
 
+        # 1) Fill placeholders in a COPY of the template (never mutate the template).
+        from docx import Document as _Document
+        doc = _Document(str(input_docx))
+        for paragraph in doc.paragraphs:
+            # Fast path: placeholder fully contained in a single run.
+            for run in paragraph.runs:
+                for old, new in replacements.items():
+                    if old in run.text:
+                        run.text = run.text.replace(old, str(new))
+            # Fallback: placeholder split across runs -> rebuild the paragraph text.
+            para_text = paragraph.text
+            if any(old in para_text for old in replacements):
+                new_text = para_text
+                for old, new in replacements.items():
+                    new_text = new_text.replace(old, str(new))
+                if new_text != para_text and paragraph.runs:
+                    paragraph.runs[0].text = new_text
+                    for r in paragraph.runs[1:]:
+                        r.text = ""
+        tmp_docx = out_dir / (target_name + ".__tmp__.docx")
+        doc.save(str(tmp_docx))
+
+        # 2) Export the filled copy to PDF via Word COM (template stays untouched).
         word = self._create_word_app()
-        word.Visible = False  # set True if you want to watch Word
-        doc = None
+        word.Visible = False
+        doc_com = None
         try:
-            doc = word.Documents.Open(str(input_docx))
-
-            # Run replacement across all Word story ranges (body, headers/footers,
-            # text boxes, shapes). Using only doc.Content can miss visible text.
-            for old, new in replacements.items():
-                story = doc.StoryRanges(1)
-                while story is not None:
-                    find = story.Find
-                    find.ClearFormatting()
-                    find.Replacement.ClearFormatting()
-                    find.Execute(
-                        FindText=str(old),
-                        ReplaceWith=str(new),
-                        Replace=wdReplaceAll,
-                        Forward=True,
-                        Wrap=1,
-                        Format=False,
-                        MatchCase=False,
-                        MatchWholeWord=False,
-                        MatchWildcards=False,
-                        MatchSoundsLike=False,
-                        MatchAllWordForms=False,
-                    )
-                    try:
-                        story = story.NextStoryRange
-                    except Exception:
-                        story = None
-
-            doc.Save()
-
-            # Export directly to PDF at your specific path/name
-            doc.SaveAs2(str(output_pdf), FileFormat=wdFormatPDF)
+            doc_com = word.Documents.Open(str(tmp_docx))
+            doc_com.SaveAs2(str(output_pdf), FileFormat=wdFormatPDF)
         finally:
-            # Clean up
-            if doc is not None:
-                doc.Close(False)
+            if doc_com is not None:
+                doc_com.Close(False)
             word.Quit()
-
-        # Preview result using default OS app (Windows uses os.startfile)
-        # open_with_default_app(output_pdf)
+            try:
+                tmp_docx.unlink()
+            except Exception:
+                pass
         return output_pdf
 
     def load_history(self, selected_idx: int):
@@ -193,11 +184,17 @@ class CoverLetterPDF:
 
     # Example
     def load_and_generate(self, job_info: dict):
-        company_name, job_title, file_suffix, selected_idx = job_info["company"], job_info["title"], job_info["selected_document"], job_info["selected_document_index"]
+        company_name = job_info["company"]
+        job_title = job_info["title"]
+        file_suffix = job_info["selected_document"]
         resume, coverLetter = file_suffix
-        replacements = self._build_replacements(selected_idx, company_name, job_title)
 
         input_docx = self._resolve_cover_letter_template_path(coverLetter)
+        # Templates use explicit placeholders; no history lookup, no template mutation.
+        replacements = {
+            "[[company]]": str(company_name).strip(),
+            "[[job_title]]": str(job_title).strip(),
+        }
         self.pdf = self.word_replace_to_pdf_win(
             input_docx=input_docx,
             replacements=replacements,
@@ -207,9 +204,6 @@ class CoverLetterPDF:
         # Convert to absolute path for Selenium file upload
         self.resume_path = os.path.abspath(os.path.join(self.input_docx_folder, resume+".pdf"))
 
-        # Persist latest company/title for the selected template bucket (A-F).
-        self._update_history_after_generate(selected_idx, company_name, job_title)
-        
         print(f"resume path: {self.resume_path} \ncover letter path: {self.pdf}")
     
     def get_cover_letter_path(self):

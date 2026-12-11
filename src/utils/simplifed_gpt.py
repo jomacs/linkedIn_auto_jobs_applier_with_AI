@@ -103,9 +103,27 @@ class SimplifedGPT:
             print(f"Correcting job title: {job_info['title']}")
             corrected_title = job_title_chain.invoke({
                 "job_info": job_info["title"],
-                "options": ""  # Not used in job title correction
             })
-            job_info["title"] = corrected_title.strip()
+            # Reasoning models (e.g. grok-3-mini) may include chain-of-thought before
+            # the final answer.  Extract just the job title text.
+            corrected_title = corrected_title.strip()
+            # Drop echoed prompt markers (e.g. "## ignore below info" / "Ignored data:").
+            for _marker in ("##", "Ignored data:", "## ignore below info", "## Ignore below info"):
+                corrected_title = corrected_title.split(_marker)[0].strip()
+            if "Final output:" in corrected_title:
+                corrected_title = corrected_title.split("Final output:")[-1].strip()
+            elif "\n" in corrected_title:
+                # Fall back to the last non-empty line
+                lines = [l.strip() for l in corrected_title.splitlines() if l.strip()]
+                if lines:
+                    corrected_title = lines[-1]
+            # Strip marketing suffixes like "-- top-4 company (high salary)".
+            import re as _re
+            corrected_title = _re.split(
+                r"\s*(?:--\s*top-4|\(high salary\)|--\s*\(AI education\))",
+                corrected_title, maxsplit=1, flags=_re.IGNORECASE
+            )[0].strip()
+            job_info["title"] = corrected_title
             print(f"Corrected title: {job_info['title']}")
 
         # Task 2: Document Selection
@@ -123,6 +141,14 @@ class SimplifedGPT:
                 "job_info": job_intro,
                 "options": strings.available_documents
             })
+            # Handle reasoning model output - extract just the index letter
+            selected_document = selected_document.strip()
+            if "Final output:" in selected_document:
+                selected_document = selected_document.split("Final output:")[-1].strip()
+            elif "\n" in selected_document:
+                lines = [l.strip() for l in selected_document.splitlines() if l.strip()]
+                if lines:
+                    selected_document = lines[-1]
             job_info["selected_document_index"] = selected_document.strip()
             print(f"Selected document index is: {job_info['selected_document_index']}")
 

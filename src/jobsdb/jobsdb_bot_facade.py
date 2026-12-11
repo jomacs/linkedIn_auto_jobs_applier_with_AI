@@ -34,7 +34,7 @@ class JobsDBBotFacade:
         self.apply_component: JobsDBJobManager = apply_component
         self.state: JobsDBBotState = JobsDBBotState()
         self.job_application_profile: Optional[JobApplicationProfile] = None
-        self.resume: Optional[str] = False
+        self.resume: Optional[Any] = None
         self.email: Optional[str] = None
         self.password: Optional[str] = None
         self.parameters: Optional[Dict[str, Any]] = None
@@ -43,7 +43,7 @@ class JobsDBBotFacade:
         self._validate_non_empty(job_application_profile, "Job application profile")
         self._validate_non_empty(resume, "Resume")
         self.job_application_profile = job_application_profile
-        self.resume = False
+        self.resume = resume
         self.state.job_application_profile_set = True
 
     def set_secrets(self, email: str, password: str) -> None:
@@ -56,7 +56,7 @@ class JobsDBBotFacade:
     def set_gpt_answerer_and_resume_generator(self, gpt_answerer_component: GPTAnswerer, resume_generator_manager: Optional[Any] = None) -> None:
         self._ensure_job_profile_and_resume_set()
         gpt_answerer_component.set_job_application_profile(self.job_application_profile)
-        if self.resume:  # Only set resume if it exists
+        if self.resume and hasattr(gpt_answerer_component, 'set_resume'):  # Only set if supported
             gpt_answerer_component.set_resume(self.resume)
         self.apply_component.set_gpt_answerer(gpt_answerer_component)
         if resume_generator_manager:  # Only set if not None

@@ -319,14 +319,20 @@ class JobsDBEasyApplier(BaseEasyApplier):
             'detailed_page': dict(),
         }
         
-        # Extract title
-        for k, v in info.items():
+        # Parse only the known selectors; keep a blank string when a field is
+        # absent so the selector pattern never leaks into the saved job data.
+        selectors = {
+            'title': 'h1[data-automation="job-detail-title"]',
+            'company': '[data-automation="advertiser-name"]',
+            'work_style': '[data-automation="job-detail-work-type"]',
+            'salary': '[data-automation="job-detail-salary"]',
+        }
+        for k, selector in selectors.items():
             try:
-                element = sidebar.find_element(By.CSS_SELECTOR, v)
-                text = element.text.strip()
-                info[k] = text
+                element = sidebar.find_element(By.CSS_SELECTOR, selector)
+                info[k] = element.text.strip()
             except Exception:
-                continue
+                info[k] = ""
         
         info["detailed_page"] = self.sidebar_job_detail(sidebar)
         
@@ -488,8 +494,16 @@ class JobsDBEasyApplier(BaseEasyApplier):
             "input_click": "coverLetter-fileFile"
         }
 
-        self.info_upload(web_pattern=resume_upload)
-        self.info_upload(web_pattern=coverletter_upload)
+        self._upload_file(
+            "input#resume-fileFile[data-testid='file-input']",
+            self.cover_letter_operator.get_resume_path(),
+            "resume",
+        )
+        self._upload_file(
+            "input#coverLetter-fileFile[data-testid='file-input']",
+            self.cover_letter_operator.get_cover_letter_path(),
+            "cover letter",
+        )
         
         time.sleep(random.uniform(3,5))
 
@@ -501,6 +515,40 @@ class JobsDBEasyApplier(BaseEasyApplier):
         btn.click()
         return True
 
+    def _upload_file(self, file_input_selector: str, doc_path: str, label: str) -> None:
+        """
+        Send a local file to a hidden JobsDB ``<input type=file>`` and confirm it.
+
+        JobsDB hides the real file input (display:none) behind an 'Upload' button;
+        Selenium can send_keys() to it directly once it is made interactable.
+        """
+        if not doc_path or not os.path.exists(doc_path):
+            raise Exception(f"{label} file not found: {doc_path}")
+        utils.printyellow(f"JobsDB: Uploading {label}: {doc_path}")
+        file_input = WebDriverWait(self.driver, 15).until(
+            EC.presence_of_element_located((By.CSS_SELECTOR, file_input_selector))
+        )
+        self.driver.execute_script(
+            """
+            const el = arguments[0];
+            el.style.display = 'block';
+            el.style.visibility = 'visible';
+            el.style.opacity = '1';
+            el.style.position = 'fixed';
+            el.style.left = '-9999px';
+            el.style.top = '0';
+            el.style.width = '1px';
+            el.style.height = '1px';
+            el.removeAttribute('hidden');
+            """,
+            file_input,
+        )
+        file_input.send_keys(str(doc_path))
+        file_name = os.path.basename(doc_path).lower()
+        WebDriverWait(self.driver, 20).until(
+            lambda d: file_name in (file_input.get_attribute("value") or "").lower()
+        )
+        utils.printyellow(f"JobsDB: {label} upload confirmed")
 
     def info_upload(self, web_pattern: dict):
         """Upload document to JobsDB application form"""

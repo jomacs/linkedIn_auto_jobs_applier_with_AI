@@ -8,6 +8,27 @@ from selenium import webdriver
 from selenium.webdriver.chrome.service import Service as ChromeService
 from webdriver_manager.chrome import ChromeDriverManager
 from selenium.common.exceptions import WebDriverException, TimeoutException
+
+import logging
+import logging.handlers
+
+# lib_resume_builder_AIHawk calls logging.basicConfig(level=DEBUG,
+# handlers=[FileHandler('log/app.log')]) at import time. That pins the root
+# logger to DEBUG and lets *every* library (selenium/urllib3/openai/...) dump
+# into a single unbounded file (it grew to ~1.5 GB). Pre-configure logging
+# before that import so the package's basicConfig becomes a no-op, and cap
+# the file with a rotating handler (50 MB x 3).
+os.makedirs("log", exist_ok=True)
+logging.basicConfig(
+    level=logging.DEBUG,
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+    handlers=[
+        logging.handlers.RotatingFileHandler(
+            "log/app.log", maxBytes=50 * 1024 * 1024, backupCount=3, encoding="utf-8"
+        )
+    ],
+)
+
 from lib_resume_builder_AIHawk import Resume, StyleManager, FacadeManager, ResumeGenerator 
 from src.utils.utils import chromeBrowserOptions
 from src.utils.gpt import GPTAnswerer
@@ -20,6 +41,15 @@ from src.jobsdb.jobsdb_job_manager import JobsDBJobManager
 from src.utils.job_application_profile import JobApplicationProfile
 from src.utils.simplifed_gpt import SimplifedGPT
 from src.utils.simplified_job_application_profile import SimplifiedJobApplicationProfile
+
+# Windows consoles default to GBK/cp936 and crash on emoji prints (❌/✅/📍...).
+# Keep the console's native encoding (so Chinese still renders) but never raise
+# UnicodeEncodeError: characters missing from the codepage fall back to '?'.
+try:
+    sys.stdout.reconfigure(errors="replace")
+    sys.stderr.reconfigure(errors="replace")
+except Exception:
+    pass
 
 # Suppress stderr - TEMPORARILY DISABLED FOR DEBUGGING
 # sys.stderr = open(os.devnull, 'w')
@@ -155,33 +185,57 @@ class FileManager:
 
         return result
 
+def _resolve_chrome_service() -> ChromeService:
+    """Prefer a cached chromedriver to avoid webdriver_manager's online
+    version check (which fails when the machine's system proxy is broken).
+    Fall back to a live download only when no cached driver exists."""
+    import glob
+    import os
+
+    base = os.path.expanduser(r"~\.wdm\drivers\chromedriver\win64")
+    candidates = sorted(
+        glob.glob(os.path.join(base, "*", "chromedriver-win*", "chromedriver.exe")),
+        reverse=True,
+    )
+    if candidates:
+        return ChromeService(candidates[0])
+    return ChromeService(ChromeDriverManager().install())
+
 def init_browser() -> webdriver.Chrome:
     try:
         options = chromeBrowserOptions()
-        service = ChromeService(ChromeDriverManager().install())
+        service = _resolve_chrome_service()
         return webdriver.Chrome(service=service, options=options)
     except Exception as e:
         raise RuntimeError(f"Failed to initialize browser: {str(e)}")
 
 def create_and_run_bot(email: str, password: str, parameters: dict, openai_api_key: str, platform: str = "linkedin"):
     try:
-        style_manager = StyleManager()
-        resume_generator = ResumeGenerator()
         with open(parameters['uploads']['plainTextResume'], "r", encoding='utf-8') as file:
             plain_text_resume = file.read()
         resume_object = Resume(plain_text_resume)
-        resume_generator_manager = FacadeManager(openai_api_key, style_manager, resume_generator, resume_object, Path("data_folder/output"))
-        os.system('cls' if os.name == 'nt' else 'clear')
-        resume_generator_manager.choose_style()
-        os.system('cls' if os.name == 'nt' else 'clear')
-        
-        
+
         if platform.lower() == "jobsdb":
+            # JobsDB flow: application answers come from env/backup.yaml (pre-filled
+            # profile). No interactive resume styling is required, so the LinkedIn
+            # resume generator (choose_style) is skipped entirely.
+            resume_generator_manager = None
             with open(r"./env/backup.yaml", "r", encoding='utf-8') as file:
-                plain_text_resume = file.read()
-            job_application_profile_object = SimplifiedJobApplicationProfile(plain_text_resume)
+                profile_yaml = file.read()
+            job_application_profile_object = SimplifiedJobApplicationProfile(profile_yaml)
             gpt_answerer_component = SimplifedGPT(openai_api_key)
         else:
+            # LinkedIn flow: build a styled resume via the (interactive) generator.
+            style_manager = StyleManager()
+            resume_generator = ResumeGenerator()
+            resume_generator_manager = FacadeManager(
+                openai_api_key,
+                style_manager,
+                resume_generator,
+                resume_object,
+                parameters['outputFileDirectory'],
+            )
+            resume_generator_manager.choose_style()
             job_application_profile_object = JobApplicationProfile(plain_text_resume)
             gpt_answerer_component = GPTAnswerer(openai_api_key)
 
@@ -211,9 +265,8 @@ def create_and_run_bot(email: str, password: str, parameters: dict, openai_api_k
         raise RuntimeError(f"Error running the bot: {str(e)}")
 
 
-file_path: str = r"D:/StudyWork/Job Application/Qi Shihao.pdf"
 @click.command()
-@click.option('--resume', type=click.Path(exists=True, file_okay=True, dir_okay=False, path_type=Path), default=file_path, help="Path to the resume PDF file")
+@click.option('--resume', type=click.Path(exists=True, file_okay=True, dir_okay=False, path_type=Path), default=None, help="Path to the resume PDF file (optional for JobsDB)")
 @click.option('--platform', type=click.Choice(['linkedin', 'jobsdb'], case_sensitive=False), default='jobsdb', help="Platform to apply jobs on (linkedin or jobsdb)")
 def main(resume: Path = None, platform: str = 'linkedin'):
     try:
