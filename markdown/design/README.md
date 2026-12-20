@@ -1,22 +1,22 @@
-# design/ — 设计文档索引
+# 设计索引
 
-> 事实源按此优先级：**代码 > `markdown/design/` 下的现行文档 > `markdown/design/legacy/` 历史文档**。
-> 最后更新：2026-12-20。当前工作分支 `fix/upload-coverletter`（`29d48d8`）。
+1. [运行与配置](../README.md)
+2. [V1 数据流、模块边界与提交保护](v1.md)
+3. [本轮验证与局限](../v1-checks.md)
 
-## 现行设计文档（请读）
+## 合并前参考资料
 
-| 文档 | 内容 |
-|---|---|
-| [`../README.md`](../README.md) | 交接入口：当前状态、运行方式、坑、下一步 |
-| [`architecture.md`](architecture.md) | 当前架构总览、模块职责、数据流、配置/产物 |
-| [`jobsdb-apply-pipeline.md`](jobsdb-apply-pipeline.md) | JobsDB 登录/搜索/投递/答题/cover letter 全流程，含真实 DOM 选择器与已踩的坑 |
-| [`environment-and-runtime.md`](environment-and-runtime.md) | Windows / WSL 环境、依赖、代理、日志、分支合并冲突清单 |
-| [`../2026-12-12-fix-upload-coverletter.md`](../2026-12-12-fix-upload-coverletter.md) | 最近一轮修复的阶段总结（JobsDB 投递链路 + cover letter） |
+以下三篇保留当时的实现和问题定位记录。分支状态、命令、模型及提交条件以 V1 为准。
+
+- [旧版架构和配置](architecture.md)
+- [JobsDB 页面选择器与实测记录](jobsdb-apply-pipeline.md)
+- [Windows、WSL 和原冲突清单](environment-and-runtime.md)
+- [12 月 12 日修复记录](../2026-12-12-fix-upload-coverletter.md)
 
 ## 历史文档（只读参考）
 
 原 `task-markdown/` 下 19 份旧文档，**原文未改**，只在每份文件顶部加了状态横幅，已迁入 [`legacy/`](legacy/README.md)。
-它们记录的是设计过程，**不要当作当前实现的描述**；与代码冲突时以代码和上面的现行文档为准。
+它们记录的是设计过程，**不要当作当前实现的描述**；与代码冲突时以代码和V1 文档为准。
 
 - 2025-09 ~ 2025-11 的架构/集成/登录/Cookie/选择器/AI 工作流文档
 - 2026-03 的 JobsDB 功能升级计划（翻页、每日上限、AI 链路等；部分已实现）

@@ -1,3 +1,5 @@
+> 合并前记录。当前命令与模块关系见 [V1 设计](v1.md) 和 [使用说明](../README.md)。
+
 # 环境与运行（Windows / WSL Ubuntu）
 
 > 最后更新：2026-12-20 ｜ 环境核对：Windows 当前项目 `.venv` + WSL Ubuntu 实查
