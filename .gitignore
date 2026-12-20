@@ -29,3 +29,5 @@ windows_key
 *.pub
 
 webResource/
+*.sqlite3*
+.coverage*

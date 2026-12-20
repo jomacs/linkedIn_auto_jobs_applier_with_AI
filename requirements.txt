@@ -1,3 +1,4 @@
+-r requirement.txt
 # Direct dependencies, pinned to the working environment snapshot
 # (the venv currently runs on langchain 1.x, not the older 0.2.x values that
 # were previously listed here). A fresh `pip install -r requirements.txt`
@@ -13,12 +14,9 @@ langchain-xai==1.0.0
 langsmith==0.4.41
 Levenshtein==0.27.3
 openai==2.7.1
-pyyaml
 python-dotenv
 pywin32==311; sys_platform == 'win32'
 regex==2024.7.24
-reportlab==4.4.4
-selenium==4.9.1
 webdriver-manager==4.0.2
 click
 git+https://github.com/feder-cr/lib_resume_builder_AIHawk.git
