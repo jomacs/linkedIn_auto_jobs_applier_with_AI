@@ -5,3 +5,4 @@ python-docx==1.2.0
 reportlab==5.1.0
 lxml==6.1.1
 PyYAML>=6,<7
+pypdf>=6,<8

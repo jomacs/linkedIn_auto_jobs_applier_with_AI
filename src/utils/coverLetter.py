@@ -57,29 +57,9 @@ class CoverLetterPDF:
         out_dir.mkdir(parents=True, exist_ok=True)
         output_pdf = out_dir / f"{target_name}.pdf"
         wdFormatPDF = 17
-        print(replacements)
-
-        # 1) Fill placeholders in a COPY of the template (never mutate the template).
-        from docx import Document as _Document
-        doc = _Document(str(input_docx))
-        for paragraph in doc.paragraphs:
-            # Fast path: placeholder fully contained in a single run.
-            for run in paragraph.runs:
-                for old, new in replacements.items():
-                    if old in run.text:
-                        run.text = run.text.replace(old, str(new))
-            # Fallback: placeholder split across runs -> rebuild the paragraph text.
-            para_text = paragraph.text
-            if any(old in para_text for old in replacements):
-                new_text = para_text
-                for old, new in replacements.items():
-                    new_text = new_text.replace(old, str(new))
-                if new_text != para_text and paragraph.runs:
-                    paragraph.runs[0].text = new_text
-                    for r in paragraph.runs[1:]:
-                        r.text = ""
+        from src.preparation.templates import render_docx
         tmp_docx = out_dir / (target_name + ".__tmp__.docx")
-        doc.save(str(tmp_docx))
+        render_docx(input_docx, tmp_docx, replacements)
 
         # 2) Export the filled copy to PDF via Word COM (template stays untouched).
         word = self._create_word_app()

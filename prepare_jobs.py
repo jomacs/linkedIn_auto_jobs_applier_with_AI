@@ -33,6 +33,8 @@ def recommended_questions(job, confirmed, attachments):
 
 
 def run(args):
+    if args.cover_template and not args.resume:
+        raise ValueError("--cover-template 需要 --resume")
     history = JobHistory(args.history)
     if args.mode == "jobsdb":
         job = read_detail(args.detail)
@@ -84,7 +86,7 @@ def run(args):
             review = partial(recommended_questions, job, confirmed)
         try:
             version = prepare_version(args.output.resolve(), args.day, job, match, fact, args.resume.resolve(),
-                                      cv_hash, args.office, review)
+                                      cv_hash, args.office, review, args.cover_template)
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             # 同一批次已生成的版本仍需可追溯；转换环境故障时停止继续生成。
             summary["errors"].append({"job_id": job.get_platform_data("job_id"), "stage": "preparation",
@@ -124,6 +126,7 @@ def main():
     common.add_argument("--day", type=date.fromisoformat, default=date.today(), help="材料日期 YYYY-MM-DD")
     common.add_argument("--output", type=Path, default=Path("data_folder/output"))
     common.add_argument("--office", default="soffice", help="LibreOffice 可执行文件")
+    common.add_argument("--cover-template", type=Path, help="按公司与职位替换 DOCX 求职信，与 --resume 一起用")
     jd = modes.add_parser("jobsdb", parents=[common], help="演练一个 JobsDB Quick Apply")
     jd.add_argument("--resume", required=True, type=Path)
     jd.add_argument("--detail", required=True, type=Path)

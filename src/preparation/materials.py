@@ -11,6 +11,7 @@ from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
 from src.preparation.history import onsite_eligible
+from src.preparation.templates import render_docx
 
 from docx import Document
 from docx.shared import Cm, Pt
@@ -31,10 +32,13 @@ def digest(path):
 def check_resume(path):
     suffix = path.suffix.lower()
     if suffix == ".pdf":
-        output = subprocess.run(["pdfinfo", str(path.resolve())], capture_output=True, encoding="utf-8", errors="replace",
-                                env={**os.environ, "LC_ALL": "C"}, timeout=20)
-        if output.returncode == 0 and re.search(r"(?m)^Pages:\s+[1-9]\d*\s*$", output.stdout):
-            return
+        from pypdf import PdfReader
+        from pypdf.errors import PyPdfError
+        try:
+            if len(PdfReader(path).pages) > 0:
+                return
+        except PyPdfError as exc:
+            raise ValueError("无法读取简历 PDF") from exc
     if suffix == ".docx":
         try:
             with ZipFile(path) as document:
@@ -91,7 +95,7 @@ def statement(directory, job, match, fact, office):
     return word
 
 
-def prepare_version(output, day, job, match, fact, resume, cv_hash, office, review):
+def prepare_version(output, day, job, match, fact, resume, cv_hash, office, review, cover_template: Path | None = None):
     if not onsite_eligible(job):
         raise ValueError("仅为已确认的站内 Quick Apply / Easy Apply 准备申请材料")
     job_id = job.get_platform_data("job_id")
@@ -104,9 +108,17 @@ def prepare_version(output, day, job, match, fact, resume, cv_hash, office, revi
         stage = Path(temporary) / "package"
         stage.mkdir(mode=0o700)
         copy = stage / ("Resume" + resume.suffix.lower())
-        shutil.copyfile(resume, copy)
+        fields = {"[[company]]": job.company.strip(), "[[job_title]]": job.title.strip()}
+        if resume.suffix.lower() == ".docx":
+            render_docx(resume, copy, fields)
+        else:
+            shutil.copyfile(resume, copy)
         check_resume(copy)
-        word = statement(stage, job, match, fact, office)
+        if cover_template:
+            word = stage / "Cover Letter.docx"
+            render_docx(cover_template, word, fields)
+        else:
+            word = statement(stage, job, match, fact, office)
         review_result = review({"resume": copy, "statement": word})
         version = "v-" + Path(temporary).name.removeprefix(".building-")
         suggested = [

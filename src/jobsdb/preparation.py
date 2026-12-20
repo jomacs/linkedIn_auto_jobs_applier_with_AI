@@ -181,14 +181,16 @@ def rehearse(job, steps, confirmed, attachments):
             result["issues"].append(f"第 {number} 步缺少继续按钮")
         if number == 1:
             for name, testid in [("resume", "resumeFileInput"), ("statement", "coverLetterFileInput")]:
-                inputs = root.xpath('.//*[@data-testid=$key]//input[@type="file"]', key=testid)
+                field_id = "resume-fileFile" if name == "resume" else "coverLetter-fileFile"
+                inputs = root.xpath('.//input[@type="file" and (@id=$id or ancestor::*[@data-testid=$key])]',
+                                    id=field_id, key=testid)
                 path = attachments[name]
                 if len(inputs) != 1 or not path.is_file() or not path.stat().st_size:
                     result["issues"].append(f"缺少 {name} 文件或上传字段")
                 else:
-                    accepts = inputs[0].get("accept", "").lower().split(",")
+                    accepts = {v.strip() for v in inputs[0].get("accept", "").lower().split(",") if v.strip()}
                     mime = {".pdf": "application/pdf", ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}.get(path.suffix.lower())
-                    if mime not in accepts and path.suffix.lower() not in accepts:
+                    if accepts and mime not in accepts and path.suffix.lower() not in accepts:
                         result["issues"].append(f"页面不接受 {name} 的文件类型")
         elif number == 2:
             forms = root.xpath(".//form")
