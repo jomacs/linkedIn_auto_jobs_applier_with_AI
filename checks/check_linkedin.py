@@ -95,6 +95,17 @@ class LinkedInTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             Package.load(self.resume.parent, self.history)
 
+    def test_rerender_before_locating_entry(self) -> None:
+        from selenium.common.exceptions import StaleElementReferenceException
+        from src.linkedin.scraper import easy_apply_button
+        stale, ready = Mock(), Mock()
+        stale.is_displayed.side_effect = StaleElementReferenceException()
+        self.browser.find_elements.side_effect = [[stale], [ready]]
+        self.assertFalse(easy_apply_button(self.browser))
+        self.assertIs(easy_apply_button(self.browser), ready)
+        stale.click.assert_not_called()
+        ready.click.assert_not_called()
+
     def test_wrong_file_field(self) -> None:
         from src.linkedin.scraper import resume_input
         dialog, field = Mock(), Mock()

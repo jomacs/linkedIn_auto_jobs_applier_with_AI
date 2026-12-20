@@ -42,7 +42,11 @@ def platform_url(url):
     return page
 
 
-def collect_page(history, driver, address, timeout=12):
+def collect_page(history, driver, address: str, timeout: int = 12, *,
+                 detail_limit: int | None = None) -> tuple[int, int]:
+    """保留列表卡片，按访问次数限制详情读取。失败也计入访问次数。"""
+    if detail_limit is not None and detail_limit < 0:
+        raise ValueError("详情访问上限不可为负数")
     from selenium.common.exceptions import TimeoutException, WebDriverException
     from selenium.webdriver.support.ui import WebDriverWait
 
@@ -62,7 +66,10 @@ def collect_page(history, driver, address, timeout=12):
     history.save(cards, "browser-list")
     seen = {j.get_platform_data("job_id") for j in cards}
     completed = 0
+    attempted = 0
     for card in cards:
+        if detail_limit is not None and attempted >= detail_limit:
+            break
         job_id = card.get_platform_data("job_id")
         if not job_id.isdecimal():
             print(f"{card.platform} 卡片缺少平台 ID，已留档待确认")
@@ -108,6 +115,7 @@ def collect_page(history, driver, address, timeout=12):
             return found
 
         try:
+            attempted += 1
             driver.get(detail_url)
             history.save([wait.until(detail)], "browser-detail")
             completed += 1

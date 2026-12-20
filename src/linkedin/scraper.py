@@ -1,5 +1,6 @@
 """读取 LinkedIn 的登录态搜索结果页。"""
 
+from selenium.common.exceptions import StaleElementReferenceException
 from selenium.webdriver.common.by import By
 from selenium.webdriver.remote.webdriver import WebDriver
 from selenium.webdriver.remote.webelement import WebElement
@@ -28,9 +29,13 @@ def read_job_tiles(driver: WebDriver) -> list[WebElement]:
 
 # 下列选择器只面向当前职位及唯一可见的申请弹窗。
 def easy_apply_button(driver: WebDriver) -> WebElement | bool:
-    buttons = driver.find_elements(By.XPATH, '//button[normalize-space(.)="Easy Apply"]')
-    visible = [b for b in buttons if b.is_displayed() and b.is_enabled()]
-    return visible[0] if len(visible) == 1 else False
+    # 独立职位页会在首屏加载后替换按钮。让 WebDriverWait 重新定位，不重试点击。
+    try:
+        buttons = driver.find_elements(By.XPATH, '//button[normalize-space(.)="Easy Apply"]')
+        visible = [b for b in buttons if b.is_displayed() and b.is_enabled()]
+        return visible[0] if len(visible) == 1 else False
+    except StaleElementReferenceException:
+        return False
 
 
 def dialog_step(driver: WebDriver) -> tuple[WebElement, str, WebElement] | bool:

@@ -2,7 +2,13 @@
 
 当前开发分支 `fix/upload-coverletter`。本地 `0ac7b02` 合并了交接提交 `8de05f4` 与 `origin/main` 的 `1bf9301`，两侧的工作都在本分支。后续改动见 [V1 设计](design/v1.md) 和 [验证记录](v1-checks.md)。
 
-**验证范围**　两站本地快照、临时数据库、虚构页面上的 Chrome 和 Windows Word。没有登录真实账户验证最新页面、调用付费模型或向雇主发送申请。V1 尚未设置定时运行。
+**验证范围**　两站均已在真实 Chrome 会话中只读验证列表、单条详情、测试文档生成与申请按钮定位。实际申请表、服务器附件回显和提交回执仅有离线或模拟验证。尚未设置定时运行。
+
+需要复测时，在项目根目录执行下列只读检查。`both` 也可换成 `jobsdb` 或 `linkedin`。登录失效时在专用窗口中手动完成登录。临时库与测试材料在检查结束时清除。若日志显示 `package skipped`，表示该岗位没有确认站内入口，本轮仅核验了读取。
+
+```powershell
+.\.venv\Scripts\python.exe -X utf8 -u -m checks.live_readonly both --wait-login 300
+```
 
 ## 1. 初始化本地职位库
 
