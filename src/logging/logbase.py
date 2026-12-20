@@ -1,5 +1,6 @@
 import json
 import threading
+import tempfile
 import os
 import queue
 from datetime import datetime
@@ -10,20 +11,21 @@ class logBase(threading.Thread):
         super(logBase, self).__init__()
         self.job_queue = queue.Queue(maxsize=16)
         self.log_path = log_path
-        self._stop_event = threading.Event()
-    
-    def run(self):
-        """Thread run method to process log jobs"""
-        while not self._stop_event.is_set():
+        self.error: Exception | None = None
+
+    def run(self) -> None:
+        # 哨兵在所有记录之后到达，确保退出前排空队列。写入错误在主线程报告。
+        while True:
+            job = self.job_queue.get()
             try:
-                job: dict = self.job_queue.get(timeout=1)
+                if job is None:
+                    return
                 self._process_and_store(job)
+            except Exception as exc:
+                self.error = exc
+            finally:
                 self.job_queue.task_done()
-            except queue.Empty:
-                continue  # No job available, check stop_event again
-            except Exception as e:
-                print(f"Error processing log job: {e}")
-    
+
     def _process_and_store(self, job: dict):
         """Process and store a log job in json format
         expected keys in job: [timestamp in Y-M-D, job_info, submitted, button_type]
@@ -38,10 +40,19 @@ class logBase(threading.Thread):
         records = self._load_existing_records(storage_path)
         records.append(job)
 
-        with open(storage_path, 'w', encoding='utf-8') as f:
-            json.dump(records, f, ensure_ascii=False, indent=2)
-                
-        return 
+        with tempfile.NamedTemporaryFile(mode="w", dir=self.log_path, encoding="utf-8", delete=False) as f:
+            tmp = f.name
+            try:
+                json.dump(records, f, ensure_ascii=False, indent=2)
+            except Exception:
+                f.close()
+                os.unlink(tmp)
+                raise
+        try:
+            os.replace(tmp, storage_path)
+        finally:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
 
     def _load_existing_records(self, storage_path: str) -> list[dict]:
         """
@@ -84,8 +95,8 @@ class logBase(threading.Thread):
                 if isinstance(obj, dict):
                     records.append(obj)
                 idx = next_idx
-            except json.JSONDecodeError:
-                break
+            except json.JSONDecodeError as exc:
+                raise ValueError("旧日志不完整，已保留原文件") from exc
 
         return records
 
@@ -93,12 +104,10 @@ class logBase(threading.Thread):
 
         timestamp = datetime.now().strftime("%Y-%m-%d")
         job['timestamp'] = timestamp
-        self.job_queue.put(job)
+        self.job_queue.put(dict(job))
     
-    def stop(self):
-        """Signal the thread to stop"""
-        self._stop_event.set()
-        self.job_queue.join()  # Wait until all jobs are processed
-    
-    def is_alive(self):
-        return super().is_alive()
+    def stop(self) -> None:
+        self.job_queue.put(None)
+        self.join()
+        if self.error:
+            raise RuntimeError("投递日志写入失败") from self.error

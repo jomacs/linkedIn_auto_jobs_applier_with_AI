@@ -4,7 +4,7 @@ import json
 import re
 import sqlite3
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -47,6 +47,11 @@ class JobHistory:
                     first_seen TEXT NOT NULL, last_seen TEXT NOT NULL,
                     PRIMARY KEY (platform, job_id)
                 );
+                CREATE TABLE IF NOT EXISTS attempts (
+                    platform TEXT NOT NULL, job_id TEXT NOT NULL, day TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK(status IN ('UNKNOWN', 'SUCCESS')),
+                    PRIMARY KEY (platform, job_id)
+                );
                 CREATE TABLE IF NOT EXISTS observations (
                     platform TEXT NOT NULL, job_id TEXT NOT NULL, source TEXT NOT NULL,
                     observed_at TEXT NOT NULL, data TEXT NOT NULL,
@@ -67,7 +72,15 @@ class JobHistory:
                 if job.platform not in {"jobsdb", "linkedin"} or not re.fullmatch(r"[0-9]+|unidentified-[0-9a-f]{64}", job_id):
                     raise ValueError("职位缺少可归档的平台或数字 ID")
                 key = (job.platform, job_id)
+                # 仅导入带日期的历史记录。浏览器看到 Applied 不能推断申请日期。
+                if source == "jobsdb-log" and job.apply_method in {"Applied", "UnknownSubmission"}:
+                    status = "SUCCESS" if job.apply_method == "Applied" else "UNKNOWN"
+                    db.execute("""INSERT INTO attempts VALUES (?,?,?,?)
+                                  ON CONFLICT(platform, job_id) DO UPDATE SET status='SUCCESS'
+                                  WHERE excluded.status='SUCCESS'""", (*key, stamp[:10], status))
                 incoming = job.to_dict()
+                if incoming["apply_method"] == "UnknownSubmission":
+                    incoming["apply_method"] = "Quick Apply"
                 encoded = json.dumps(incoming, ensure_ascii=False, sort_keys=True)
                 db.execute("INSERT OR IGNORE INTO observations VALUES (?,?,?,?,?)",
                            (*key, source, stamp, encoded))
@@ -107,16 +120,55 @@ class JobHistory:
         result["platform_specific_data"] = details
         return result
 
-    def get(self, platform, job_id):
+    def attempts(self, day: date) -> set[str]:
         with closing(self.connect()) as db:
+            rows = db.execute("SELECT platform,job_id FROM attempts WHERE day=?", (day.isoformat(),))
+            return {f"{platform}/{job_id}" for platform, job_id in rows}
+
+    def reserve(self, platform: str, job_id: str, limit: int) -> bool:
+        """点击之前先占用当天名额。崩溃、超时或并发重跑均不能重复点击。"""
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            day = date.today().isoformat()
             row = db.execute("SELECT data FROM jobs WHERE platform=? AND job_id=?",
                              (platform, job_id)).fetchone()
-        return Job(**json.loads(row[0])) if row else None
+            if not row or not onsite_eligible(Job(**json.loads(row[0]))):
+                return False
+            if db.execute("SELECT count(*) FROM attempts WHERE day=?", (day,)).fetchone()[0] >= limit:
+                return False
+            inserted = db.execute("INSERT OR IGNORE INTO attempts VALUES (?,?,?,'UNKNOWN')",
+                                  (platform, job_id, day))
+            return inserted.rowcount == 1
 
-    def jobs(self):
+    def resolve(self, platform: str, job_id: str, sent: bool) -> None:
+        """只有明确的成功凭据或人工核实才可解除 UNKNOWN。"""
+        with closing(self.connect()) as db, db:
+            action = "UPDATE attempts SET status='SUCCESS'" if sent else "DELETE FROM attempts"
+            result = db.execute(action + " WHERE platform=? AND job_id=? AND status='UNKNOWN'",
+                                (platform, job_id))
+            if result.rowcount != 1:
+                raise ValueError("找不到待核实的提交记录")
+
+    @staticmethod
+    def _read_job(data: str, status: str | None) -> Job:
+        job = Job(**json.loads(data))
+        if status == "SUCCESS":
+            job.apply_method = "Applied"
+        elif status == "UNKNOWN" and job.apply_method != "Applied":
+            job.apply_method = "UnknownSubmission"
+        return job
+
+    def get(self, platform: str, job_id: str) -> Job | None:
         with closing(self.connect()) as db:
-            return [Job(**json.loads(data)) for (data,) in db.execute(
-                "SELECT data FROM jobs ORDER BY platform, job_id")]
+            row = db.execute("""SELECT data,status FROM jobs LEFT JOIN attempts USING(platform,job_id)
+                                WHERE platform=? AND job_id=?""", (platform, job_id)).fetchone()
+        return self._read_job(*row) if row else None
+
+    def jobs(self) -> list[Job]:
+        with closing(self.connect()) as db:
+            return [self._read_job(*row) for row in db.execute(
+                """SELECT data,status FROM jobs LEFT JOIN attempts USING(platform,job_id)
+                   ORDER BY platform,job_id""")]
 
 
 def legacy_job(row):
@@ -137,6 +189,8 @@ def legacy_job(row):
     method = info.get("apply_button_type") or row.get("button_type") or ""
     if info.get("applied") is True or row.get("applied") is True or row.get("submitted") is True:
         method = "Applied"
+    elif info.get("submission_status") == "UNKNOWN":
+        method = "UnknownSubmission"
     elif method.strip().casefold() == "quick apply":
         method = "Quick Apply"
     return Job(info.get("title", ""), info.get("company", ""), info.get("location", ""),

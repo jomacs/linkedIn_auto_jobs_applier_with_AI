@@ -29,7 +29,7 @@ logging.basicConfig(
     ],
 )
 
-from lib_resume_builder_AIHawk import Resume, StyleManager, FacadeManager, ResumeGenerator
+from lib_resume_builder_AIHawk import Resume
 from src.utils.utils import chromeBrowserOptions
 from src.utils.gpt import GPTAnswerer
 from src.linkedin.linkedIn_authenticator import LinkedInAuthenticator
@@ -225,17 +225,8 @@ def create_and_run_bot(email: str, password: str, parameters: dict, openai_api_k
             job_application_profile_object = SimplifiedJobApplicationProfile(profile_yaml)
             gpt_answerer_component = SimplifedGPT(openai_api_key)
         else:
-            # LinkedIn flow: build a styled resume via the (interactive) generator.
-            style_manager = StyleManager()
-            resume_generator = ResumeGenerator()
-            resume_generator_manager = FacadeManager(
-                openai_api_key,
-                style_manager,
-                resume_generator,
-                resume_object,
-                parameters['outputFileDirectory'],
-            )
-            resume_generator_manager.choose_style()
+            # V1 只读取现有材料，不生成或重写经历。
+            resume_generator_manager = None
             job_application_profile_object = JobApplicationProfile(plain_text_resume)
             gpt_answerer_component = GPTAnswerer(openai_api_key)
 
@@ -260,37 +251,31 @@ def create_and_run_bot(email: str, password: str, parameters: dict, openai_api_k
         bot.start_login()
         bot.start_apply()
     except WebDriverException as e:
-        print(f"WebDriver error occurred: {e}")
+        raise RuntimeError(f"WebDriver failed: {e}") from e
     except Exception as e:
         raise RuntimeError(f"Error running the bot: {str(e)}")
 
 
 @click.command()
-@click.option('--resume', type=click.Path(exists=True, file_okay=True, dir_okay=False, path_type=Path), default=None, help="Path to the resume PDF file (optional for JobsDB)")
-@click.option('--platform', type=click.Choice(['linkedin', 'jobsdb'], case_sensitive=False), default='jobsdb', help="Platform to apply jobs on (linkedin or jobsdb)")
-def main(resume: Path = None, platform: str = 'linkedin'):
+@click.option("--platform", type=click.Choice(["linkedin", "jobsdb"]), required=True)
+@click.option("--resume", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option("--style", type=click.Choice(list("ABCDEF")), help="固定文档组合")
+@click.option("--max-jobs", type=click.IntRange(min=1), default=35, show_default=True)
+@click.option("--daily-limit", type=click.IntRange(min=1), default=50, show_default=True)
+@click.option("--submit", is_flag=True, help="允许最终提交。默认只到审阅，仍可能上传附件。")
+def main(resume: Path | None, platform: str, style: str | None, max_jobs: int,
+         daily_limit: int, submit: bool) -> None:
     try:
-        data_folder = Path("env")
-        secrets_file, config_file, plain_text_resume_file, output_folder = FileManager.validate_data_folder(data_folder)
-
+        if platform == "linkedin":
+            raise click.ClickException("LinkedIn 旧入口需更新。请先使用 collect 和 recommend。")
+        secrets_file, config_file, text_cv, output = FileManager.validate_data_folder(Path("env"))
         parameters = ConfigValidator.validate_config(config_file)
-        email, password, openai_api_key = ConfigValidator.validate_secrets(secrets_file)
-        os.environ['XAI_API_KEY'] = openai_api_key
-
-        parameters['uploads'] = FileManager.file_paths_to_dict(resume, plain_text_resume_file)
-        parameters['outputFileDirectory'] = output_folder
-
-        create_and_run_bot(email, password, parameters, openai_api_key, platform)
-    except ConfigError as ce:
-        print(f"Configuration error: {str(ce)}")
-        print("Refer to the configuration guide for troubleshooting: https://github.com/feder-cr/LinkedIn_AIHawk_automatic_job_application/blob/main/readme.md#configuration")
-    except FileNotFoundError as fnf:
-        print(f"File not found: {str(fnf)}")
-        print("Ensure all required files are present in the data folder.")
-        print("Refer to the file setup guide: https://github.com/feder-cr/LinkedIn_AIHawk_automatic_job_application/blob/main/readme.md#configuration")
-    except RuntimeError as re:
-
-        print(f"Runtime error: {str(re)}")
-    except Exception as e:
-        print(f"An unexpected error occurred: {str(e)}")
-        print("Refer to the general troubleshooting guide: https://github.com/feder-cr/LinkedIn_AIHawk_automatic_job_application/blob/main/readme.md#configuration")
+        email, password, api_key = ConfigValidator.validate_secrets(secrets_file)
+        if platform == "jobsdb":
+            os.environ["XAI_API_KEY"] = api_key
+        parameters.update(uploads=FileManager.file_paths_to_dict(resume, text_cv),
+                          outputFileDirectory=output, allow_submit=submit, style=style,
+                          max_jobs=max_jobs, daily_limit=daily_limit)
+        create_and_run_bot(email, password, parameters, api_key, platform)
+    except (ConfigError, OSError, RuntimeError) as exc:
+        raise click.ClickException(str(exc)) from exc

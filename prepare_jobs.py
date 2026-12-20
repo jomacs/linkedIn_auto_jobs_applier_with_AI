@@ -47,6 +47,11 @@ def run(args):
 
     cv = read_mapping(args.cv)
     profile = read_mapping(args.profile)
+    applied = profile.setdefault("applied", {})
+    if not isinstance(applied, dict):
+        raise ValueError("applied 须为 平台/职位 ID 到日期的映射")
+    for key in history.attempts(args.day):
+        applied[key] = args.day.isoformat()
     facts = cv_facts(cv)
     cv_hash = digest(args.cv)
     day_dir = args.output.resolve() / args.day.isoformat()
@@ -149,8 +154,16 @@ def main():
     archive.add_argument("--history", type=Path, default=DEFAULT_HISTORY)
     archive.add_argument("--platform", choices=["jobsdb", "linkedin"])
     archive.add_argument("--job-id", help="与平台一起使用，显示该职位完整记录")
+    resolve = modes.add_parser("resolve", help="人工核实未确认的提交，只更改本机记录")
+    resolve.add_argument("platform", choices=["jobsdb", "linkedin"])
+    resolve.add_argument("job_id")
+    resolve.add_argument("outcome", choices=["sent", "not-sent"])
+    resolve.add_argument("--history", type=Path, default=DEFAULT_HISTORY)
     args = parser.parse_args()
     try:
+        if args.mode == "resolve":
+            JobHistory(args.history).resolve(args.platform, args.job_id, sent=args.outcome == "sent")
+            return 0
         if args.mode == "history":
             if args.job_id and not args.platform:
                 parser.error("--job-id 需要同时指定 --platform")

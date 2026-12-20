@@ -168,7 +168,7 @@ class CoverLetterPDF:
         )
 
     # Example
-    def load_and_generate(self, job_info: dict):
+    def load_and_generate(self, job_info: dict, resume_override: str | Path | None = None) -> None:
         company_name = job_info["company"]
         job_title = job_info["title"]
         file_suffix = job_info["selected_document"]
@@ -180,14 +180,25 @@ class CoverLetterPDF:
             "[[company]]": str(company_name).strip(),
             "[[job_title]]": str(job_title).strip(),
         }
+        # 外部公司名不能作为路径，按岗位隔离不同批次并保留原文件。
+        import tempfile
+        Path(self.out_dir).mkdir(parents=True, exist_ok=True)
+        folder = Path(tempfile.mkdtemp(dir=self.out_dir, prefix="job-")).resolve()
         self.pdf = self.word_replace_to_pdf_win(
             input_docx=input_docx,
             replacements=replacements,
-            out_dir=self.out_dir,
-            target_name=f"Cover Letter {company_name}"
+            out_dir=folder,
+            target_name="Cover Letter"
         )
         # Convert to absolute path for Selenium file upload
-        self.resume_path = os.path.abspath(os.path.join(self.input_docx_folder, resume+".pdf"))
+        source = Path(resume_override) if resume_override else Path(self.input_docx_folder) / (resume + ".pdf")
+        if source.suffix.lower() == ".docx":
+            from src.preparation.templates import render_docx
+            render_docx(source, folder / "Resume.docx", replacements)
+            source = folder / "Resume.docx"
+        if source.suffix.lower() not in {".pdf", ".docx"} or not source.is_file():
+            raise ValueError("需要有效的 PDF 或 DOCX 简历")
+        self.resume_path = str(source.resolve())
 
         print(f"resume path: {self.resume_path} \ncover letter path: {self.pdf}")
     

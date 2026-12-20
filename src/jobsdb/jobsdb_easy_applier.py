@@ -10,7 +10,8 @@ from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import WebDriverWait
 import src.utils.utils as utils
 from src.base.base_easy_applier import BaseEasyApplier
-from src.jobsdb.scraper import read_detail_fields
+from src.jobsdb.scraper import read_detail_fields, success_page
+from datetime import date
 from src.jobsdb.snapshot import read_jobs
 from src.preparation.history import DEFAULT_HISTORY, JobHistory, legacy_job, onsite_eligible
 from lxml import html
@@ -44,7 +45,9 @@ class JobsDBEasyApplier(BaseEasyApplier):
         self.cover_letter_operator = CoverLetterPDF()
         self.logging_system: logBase = logBase(LOG_PATH)
         self.history = JobHistory(DEFAULT_HISTORY)
-        self.logging_system.start()
+        self.allow_submit = False
+        self.daily_limit = 50
+        self.max_jobs = 35
 
     def get_job_search_url(self):
         self.job_title, self.job_posting_date_range = "ai-engineer-jobs", 7
@@ -78,62 +81,35 @@ class JobsDBEasyApplier(BaseEasyApplier):
             ]
         }
 
-    def iterate_and_apply_jobs(self):
-        """Main method: iterate through all job cards on current page and apply"""
-        seen_job_ids = set()
-        max_application = 35
-        
-        utils.printyellow("JobsDB: Starting job card iteration...")
-        
-        job_list_url = self.get_job_search_url()
-        self.driver.get(job_list_url)
-        
-        while len(seen_job_ids) < max_application:
-            job_cards = self._get_all_job_cards()
-            current_count = len(job_cards)
-            
-            utils.printyellow(f"JobsDB: found {current_count} job cards")
-            
-            new_jobs_processed = 0
-            for card_index in range(len(job_cards)):
-                try:
-                    # Re-fetch cards to avoid stale elements
-                    job_cards = self._get_all_job_cards()
-                    if card_index >= len(job_cards):
+    def iterate_and_apply_jobs(self) -> None:
+        """按岗位计数，独立于每日提交限额。同一页重复出现时停止。"""
+        seen: set[str] = set()
+        self.logging_system.start()
+        try:
+            self.driver.get(self.get_job_search_url())
+            while len(seen) < self.max_jobs:
+                before = len(seen)
+                for index in range(len(self._get_all_job_cards())):
+                    if len(seen) >= self.max_jobs:
+                        return
+                    if self.allow_submit and len(self.history.attempts(date.today())) >= self.daily_limit:
+                        return
+                    cards = self._get_all_job_cards()
+                    if index >= len(cards):
                         break
-                        
-                    card = job_cards[card_index]
+                    card = cards[index]
                     job_id = self._extract_job_id_from_card(card)
-                    
-                    if job_id in seen_job_ids:
+                    if job_id in seen:
                         continue
-                    
-                    success = self._process_single_job_card(card, job_id)
-                    seen_job_ids.add(job_id)
-                    
-                    if success:
-                        new_jobs_processed += 1
-                        
-                    time.sleep(random.uniform(1, 2))
-                    
-                except Exception as e:
-                    utils.printred(f"JobsDB: Error processing card {card_index}: {str(e)}")
-                    continue
-            
-            utils.printyellow(f"JobsDB: Processed {new_jobs_processed} new jobs this round")
-            time.sleep(random.uniform(2, 4))
-                
-            if not click_next_page(self.driver, self.logging_system):
-                utils.printyellow("JobsDB: No next page available, stopping")
-                break
-            
-            # # If no new jobs found, stop
-            # if new_jobs_processed == 0:
-            #     utils.printyellow("JobsDB: No new jobs found, iteration complete")
-            #     break
-        
-        self.logging_system.stop() # place need to change, class should initalized in main.py
-        utils.printyellow(f"JobsDB: Iteration complete, processed {len(seen_job_ids)} total jobs")
+                    seen.add(job_id)
+                    self._process_single_job_card(card, job_id)
+                if len(seen) == before or len(seen) >= self.max_jobs:
+                    break
+                if not click_next_page(self.driver, self.logging_system):
+                    break
+        finally:
+            self.logging_system.stop()
+            utils.printyellow(f"JobsDB: processed {len(seen)} unique cards")
 
     def job_apply(self, job: Any):
         """Deprecated - use iterate_and_apply_jobs instead"""
@@ -198,74 +174,66 @@ class JobsDBEasyApplier(BaseEasyApplier):
             return f"unknown_{time.time()}"
 
     def _process_single_job_card(self, card: WebElement, job_id: str) -> bool:
-        """Process single job card"""
+        job_info = {"job_id": job_id, "platform": "JobsDB", "applied": False,
+                    "submission_status": "SKIPPED"}
         try:
-            utils.printyellow(f"JobsDB: Processing job card {job_id}")
-            
-            # 先存列表信息；侧栏或后续申请流程失败时仍能从历史库找回。
+            if not re.fullmatch(r"[0-9]+", job_id):
+                job_info["reason"] = "missing_id"
+                return False
             wrapper = html.fragment_fromstring(card.get_attribute("outerHTML"), create_parent="div")
             article = wrapper.xpath("./article")
             if article:
                 article[0].set("data-testid", "job-card")
                 article[0].set("data-job-id", job_id)
                 self.history.save(read_jobs(wrapper), "browser-list")
-            # Scroll to card
-            self.driver.execute_script("arguments[0].scrollIntoView({block:'center'});", card)
-            time.sleep(random.uniform(1, 2))
-            
-            # Click card to open sidebar
-            jumped, job_list_search_archive_windows = self._click_card_to_open_sidebar(card)
-            new_windows = None
-            # Wait for sidebar
-            sidebar = self._wait_for_sidebar(jumped)
-            
-            time.sleep(5)
-            # Extract job info
-            job_info = self._extract_job_info_from_sidebar(sidebar, job_id)
-            
-            # Find apply button
-            apply_button = self._find_apply_button_in_sidebar(sidebar)
-            
-            button_text = apply_button.text.strip() if apply_button else ""
-            utils.printyellow(f"JobsDB: Found apply button: {button_text}")
-            job_info["apply_button_type"] = button_text
-            job_info["platform"] = "JobsDB"
-            job_info["applied"], status = False, False
-            record = legacy_job(job_info)
-            if record:
-                record.set_platform_data("apply_url", apply_button.get_attribute("href") if apply_button else "")
-                self.history.save([record], "browser-detail")
-            if not record or not onsite_eligible(self.history.get(record.platform, record.get_platform_data("job_id"))) or not self._confirmed_button(apply_button, job_id):
-                self.logging_system.add_log_job(job_info)
+            stored = self.history.get("jobsdb", job_id)
+            if stored and stored.apply_method in {"Applied", "UnknownSubmission"}:
+                job_info["reason"] = stored.apply_method
                 return False
-            job_info = self.gpt_answerer._decide_apply_strategy(job_info)
-            
-            if jumped:
-                """
-                job_list_search_archive_windows: main windows should always be remained, show overall qualifed jobs
-                new_windows: the current windows after jumped
-                """
-                new_windows, job_list_search_archive_windows = job_list_search_archive_windows, self.get_job_search_url()
-            
-            if self._should_apply_by_button_text(button_text):
-                if job_info["apply_decision"]:
-                    status = self._handle_job_application(apply_button, job_info, [new_windows], job_list_search_archive_windows)
-                job_info["applied"] = status
-                if status:
-                    record.apply_method = "Applied"
-                    self.history.save([record], "jobsdb-application")
+            self.driver.execute_script("arguments[0].scrollIntoView({block:'center'});", card)
+            self._listing_url = self.driver.current_url
+            jumped, _ = self._click_card_to_open_sidebar(card)
+            sidebar = self._wait_for_sidebar(jumped)
+            button = self._find_apply_button_in_sidebar(sidebar)
+            # 新卡片载入前侧栏可能还显示上一份工作，不能复用旧按钮。
+            if not self._confirmed_button(button, job_id):
+                def current_button(driver: Any) -> WebElement | bool:
+                    current = self._wait_for_sidebar(jumped)
+                    candidate = self._find_apply_button_in_sidebar(current)
+                    return candidate if self._confirmed_button(candidate, job_id) else False
 
-                self.logging_system.add_log_job(job_info)
-                return status
-            else:
-                utils.printyellow(f"JobsDB: Skipping - button type: {button_text}")
-
+                try:
+                    button = WebDriverWait(self.driver, 4).until(current_button)
+                    sidebar = self._wait_for_sidebar(jumped)
+                except TimeoutException:
+                    job_info["reason"] = "unconfirmed_apply_button"
+                    return False
+            if not self._confirmed_button(button, job_id):
+                job_info["reason"] = "unconfirmed_apply_button"
+                return False
+            job_info.update(self._extract_job_info_from_sidebar(sidebar, job_id))
+            job_info["apply_button_type"] = button.text.strip()
+            record = legacy_job(job_info)
+            record.set_platform_data("apply_url", button.get_attribute("href"))
+            self.history.save([record], "browser-detail")
+            if not onsite_eligible(self.history.get("jobsdb", job_id)):
+                return False
+            self.gpt_answerer._decide_apply_strategy(job_info)
+            if not job_info["apply_decision"]:
+                return False
+            status = self._handle_job_application(button, job_info)
+            job_info.update(submission_status=status, applied=status == "SUCCESS")
+            return job_info["applied"]
+        except Exception as exc:
+            # 点击后的异常可能已送达，不能将其降级为可自动重试的失败。
+            stored = self.history.get("jobsdb", job_id)
+            method = stored.apply_method if stored else ""
+            status = {"Applied": "SUCCESS", "UnknownSubmission": "UNKNOWN"}.get(method, "FAILED")
+            job_info.update(submission_status=status, applied=status == "SUCCESS", reason=type(exc).__name__)
+            utils.printred(f"JobsDB {job_id}: {status} ({type(exc).__name__})")
+            return job_info["applied"]
+        finally:
             self.logging_system.add_log_job(job_info)
-            return False
-            
-        except Exception as e:
-            utils.printred(f"JobsDB: Error processing card {job_id}: {str(e)}")
-            return False
 
     def _click_card_to_open_sidebar(self, card: WebElement):
         """Click card to open sidebar"""
@@ -414,84 +382,71 @@ class JobsDBEasyApplier(BaseEasyApplier):
         return (target.scheme == "https" and target.netloc == "hk.jobsdb.com"
                 and target.path.rstrip("/") == f"/job/{job_id}/apply")
 
-    def _handle_job_application(self, apply_button: WebElement, job_info: dict, new_windows: list[str], job_list_windows: str) -> bool:
-        """Handle job application"""
+    def _handle_job_application(self, apply_button: WebElement, job_info: dict) -> str:
+        job_id = job_info["job_id"]
+        if not self._confirmed_button(apply_button, job_id):
+            return "SKIPPED"
+        main_window = self.driver.current_window_handle
+        existing = set(self.driver.window_handles)
+        self._application_job_id = job_id
+        apply_button.click()
+        wait = WebDriverWait(self.driver, 20)
         try:
-            if not self._confirmed_button(apply_button, job_info["job_id"]):
-                return False
-            main_window = job_list_windows
-            existing_windows = set(self.driver.window_handles)
-            
-            # Click apply button
-            self._click_with_retry(apply_button)
-            time.sleep(random.uniform(2, 4))
-            
-            # Check for new tab
-            if new_windows[0] is None:
-                new_windows = set(self.driver.window_handles) - existing_windows            
-                # Switch to new tab
-                new_window = list(new_windows)[0]
-                self.driver.switch_to.window(new_window)
-            
-            self._application_job_id = job_info["job_id"]
+            wait.until(lambda d: set(d.window_handles) - existing or
+                       urlsplit(d.current_url).path.rstrip("/") == f"/job/{job_id}/apply")
+            tabs = set(self.driver.window_handles) - existing
+            if len(tabs) > 1:
+                raise ValueError("多个申请窗口，无法判断当前职位")
+            if tabs:
+                self.driver.switch_to.window(tabs.pop())
             self._require_application_page()
-            job_info = self.gpt_answerer.job_info_parser(job_info)
-            job_info["selected_document"] = DOCUMENT_STYLE[job_info["selected_document_index"]]
-            
-            self.cover_letter_operator.load_and_generate(job_info=job_info)
-            try:
-                time.sleep(2)
-                
-                self._require_application_page()
-                self.document_page_control() # include resume select and cover letter selection
-                
-                time.sleep(random.uniform(1, 3))
-                current_url = self.driver.current_url
-                if re.search(r'role-requirement?', str(current_url)):
-                    self._require_application_page()
-                    self.fillin_form()  # include personal information fill-in
-                
-                    time.sleep(random.uniform(1, 4))
-                    self.press_continuous_button() # press continue button in fillin form page
-                
-                time.sleep(random.uniform(2,5))
-                
-                self.press_continuous_button() # press continue button in "Update Jobsdb Profile" page
-                
-                time.sleep(random.uniform(2,5))
-
-                url_before_submit = self.driver.current_url
-                self.press_continuous_button(False, True) # press continue button in "Review and Submit" page
-
-                # Wait for the success/confirmation page to load before closing
-                try:
-                    WebDriverWait(self.driver, 15).until(
-                        lambda d: d.current_url != url_before_submit
-                    )
-                    utils.printyellow(f"JobsDB: Submission confirmed, landed on: {self.driver.current_url}")
-                except TimeoutException:
-                    # URL didn't change; still give extra time for any in-page confirmation
-                    utils.printyellow("JobsDB: URL did not change after submit, waiting extra time...")
-                    time.sleep(3)
-
-                utils.printyellow(f"JobsDB: Applied to {job_info['title']} at {job_info['company']}")
-                return True
-                
-            except Exception as e:
-                utils.printred(f"JobsDB: Form filling failed: {str(e)}")
-                utils.printred(f"JobsDB: Current URL when failed: {self.driver.current_url}")
-                return False
-            finally:
-                # Close new tab and return to main
-                try:
-                    self.driver.close()
-                except Exception:
-                    pass
+            # 保留原始职位名称。旧模型只选 A–F 组合，不参与改写。
+            if getattr(self, "style", None):
+                job_info["selected_document_index"] = self.style
+            else:
+                selection = self.gpt_answerer.job_info_parser({"detailed_page": job_info["detailed_page"]})
+                job_info["selected_document_index"] = selection["selected_document_index"]
+            style = job_info["selected_document_index"].strip().upper()
+            if style not in DOCUMENT_STYLE:
+                raise ValueError("无法识别文档组合")
+            job_info["selected_document"] = DOCUMENT_STYLE[style]
+            self.cover_letter_operator.load_and_generate(job_info, self.resume_path)
+            self._require_application_page()
+            self.document_page_control()
+            wait.until(lambda d: re.search(r"/apply/(role-requirements?|profile)(?:/|$)",
+                                           urlsplit(d.current_url).path))
+            self._require_application_page()
+            if "/role-requirement" in self.driver.current_url:
+                self.fillin_form()
+                self.press_continuous_button()
+                wait.until(lambda d: urlsplit(d.current_url).path.rstrip("/").endswith("/apply/profile"))
+            self.press_continuous_button()
+            button = wait.until(EC.element_to_be_clickable(
+                (By.CSS_SELECTOR, "button[data-testid='review-submit-application']")))
+            return self.submit_review(button)
+        finally:
+            if self.driver.current_window_handle not in existing:
+                self.driver.close()
                 self.driver.switch_to.window(main_window)
-                
-        except Exception as e:
-            utils.printred(f"JobsDB: Application failed: {str(e)}")
-            return False
+            if self.driver.current_window_handle == main_window and "/job/" in urlsplit(self.driver.current_url).path:
+                self.driver.get(self._listing_url)
+
+    def submit_review(self, button: WebElement) -> str:
+        self._require_application_page()
+        if urlsplit(self.driver.current_url).path.rstrip("/") != f"/job/{self._application_job_id}/apply/review":
+            raise ValueError("尚未到达对应职位的审阅页")
+        if not self.allow_submit:
+            return "NEEDS_REVIEW"
+        job_id = self._application_job_id
+        if not self.history.reserve("jobsdb", job_id, self.daily_limit):
+            return "SKIPPED"
+        button.click()
+        try:
+            WebDriverWait(self.driver, 15).until(lambda d: success_page(d.current_url, job_id))
+        except TimeoutException:
+            return "UNKNOWN"
+        self.history.resolve("jobsdb", job_id, sent=True)
+        return "SUCCESS"
 
     def _require_application_page(self):
         destination = urlsplit(self.driver.current_url)
@@ -504,19 +459,6 @@ class JobsDBEasyApplier(BaseEasyApplier):
         """
         resume selection and cover letter upload
         """
-        resume_upload={
-            "name": "resume",
-            "fieldset": "id^='resume-method-'",
-            "inputset": "resume-method-upload",
-            "input_click": "resume-fileFile"
-        }
-        coverletter_upload = {
-            "name": "coverLetter",
-            "fieldset": "id^='coverLetter-method-'",
-            "inputset": "coverLetter-method-upload",
-            "input_click": "coverLetter-fileFile"
-        }
-
         self._upload_file(
             "input#resume-fileFile[data-testid='file-input']",
             self.cover_letter_operator.get_resume_path(),
@@ -528,15 +470,7 @@ class JobsDBEasyApplier(BaseEasyApplier):
             "cover letter",
         )
         
-        time.sleep(random.uniform(3,5))
-
-        btn = WebDriverWait(self.driver, 20).until(
-        EC.element_to_be_clickable((By.CSS_SELECTOR, "button[data-testid='continue-button']"))
-            )
-        # scroll into view (helps avoid intercepts)
-        self.driver.execute_script("arguments[0].scrollIntoView({block:'center'});", btn)
-        btn.click()
-        return True
+        self.press_continuous_button()
 
     def _upload_file(self, file_input_selector: str, doc_path: str, label: str) -> None:
         """
@@ -566,6 +500,7 @@ class JobsDBEasyApplier(BaseEasyApplier):
             """,
             file_input,
         )
+        self._require_application_page()
         file_input.send_keys(str(doc_path))
         file_name = os.path.basename(doc_path).lower()
         WebDriverWait(self.driver, 20).until(
@@ -573,111 +508,12 @@ class JobsDBEasyApplier(BaseEasyApplier):
         )
         utils.printyellow(f"JobsDB: {label} upload confirmed")
 
-    def info_upload(self, web_pattern: dict):
-        """Upload document to JobsDB application form"""
-        try:
-            utils.printyellow(f"JobsDB: Starting {web_pattern['name']} upload...")
-            wait = WebDriverWait(self.driver, 20, poll_frequency=0.2)
-
-            # 1) Wait for the radiogroup to be visible
-            group = wait.until(
-                EC.visibility_of_element_located((By.CSS_SELECTOR, f"fieldset[role='radiogroup'][{web_pattern['fieldset']}]"))
-            )
-            utils.printyellow("JobsDB: Found radiogroup")
-
-            # 2) Find the upload radio and its label - click the label, not the input
-            upload_radio = group.find_element(By.CSS_SELECTOR, f"input[type='radio'][data-testid={web_pattern['inputset']}]")
-            radio_id = upload_radio.get_attribute("id")
-            upload_label = group.find_element(By.CSS_SELECTOR, f"label[for='{radio_id}']")
-            utils.printyellow(f"JobsDB: Found radio with ID: {radio_id}")
-
-            # 3) Scroll label into view and click it
-            self.driver.execute_script("arguments[0].scrollIntoView({block:'center'});", upload_label)
-            time.sleep(0.1)
-
-            # Check if already selected
-            is_selected = upload_radio.is_selected() or upload_radio.get_attribute("aria-checked") == "true"
-            
-            if not is_selected:
-                # Click the label (not the hidden input)
-                upload_label.click()
-                utils.printyellow("JobsDB: Clicked upload label")
-                
-                # Wait for selection to take effect
-                wait.until(lambda d: upload_radio.is_selected() or upload_radio.get_attribute("aria-checked") == "true")
-            
-            utils.printyellow("JobsDB: Upload option selected")
-
-            # 4) Find file input - it exists but is hidden
-            file_input = group.find_element(By.CSS_SELECTOR, f"input#{web_pattern['input_click']}[data-testid='file-input'][type='file']")
-            
-            # 5) Make file input interactable (keep it off-screen but functional)
-            self.driver.execute_script("""
-                const el = arguments[0];
-                el.style.display = 'block';
-                el.style.visibility = 'visible';
-                el.style.opacity = '1';
-                el.style.position = 'fixed';
-                el.style.left = '-9999px';
-                el.style.top = '0';
-                el.style.width = '1px';
-                el.style.height = '1px';
-                el.removeAttribute('hidden');
-            """, file_input)
-            
-            # 6) Upload file
-            doc_path = self.cover_letter_operator.get_cover_letter_path()
-            if web_pattern['name'] == "resume":
-                doc_path = self.cover_letter_operator.get_resume_path()
-
-            if not doc_path or not os.path.exists(doc_path):
-                raise Exception(f"{web_pattern['name']} file not found")
-
-            file_input.send_keys(str(doc_path))
-            utils.printyellow(f"JobsDB | Uploaded {web_pattern['name']} file: {doc_path}")
-
-            # 7) Verify upload by checking file input value
-            file_name = os.path.basename(doc_path)
-            wait.until(lambda d: file_name.lower() in (file_input.get_attribute("value") or "").lower())
-            utils.printyellow("JobsDB: Upload confirmed")
-            
-            time.sleep(random.uniform(1, 3))
-            
-        except Exception as e:
-            utils.printred(f"JobsDB: Cover letter upload failed: {str(e)}")
-            raise Exception(f"Failed to upload cover letter: {str(e)}")
-
-    def fillin_form(self):
-        """
-        Fill in JobsDB application form after cover letter upload
-        """
-        try:
-            utils.printyellow("JobsDB: Starting form filling...")
-            
-            # Wait for form to load
-            form = WebDriverWait(self.driver, 10).until(
-                EC.visibility_of_element_located((By.CSS_SELECTOR, "form"))
-            )
-            utils.printyellow("JobsDB: Form loaded successfully")
-            
-            # Process single select problems (radio buttons)
-            try: 
-                self.capture_single_select_problem(form)
-                
-                time.sleep(random.uniform(1, 4))
-                # Process dropdown problems
-                self.capture_dropdown_problem(form)
-                time.sleep(random.uniform(1, 4))
-                self.capture_multi_select_problem()
-            except Exception as e:
-                utils.printred(f"JobsDB: Seems part of question isnt asked, Error processing form problems: {str(e)}")
-            
-            utils.printyellow("JobsDB: Form filling completed successfully")
-            return True
-            
-        except Exception as e:
-            utils.printred(f"JobsDB: Form filling failed or job not require side question answering: {str(e)}")
-            raise
+    def fillin_form(self) -> None:
+        form = WebDriverWait(self.driver, 10).until(EC.visibility_of_element_located((By.CSS_SELECTOR, "form")))
+        self.capture_single_select_problem(form)
+        self.capture_dropdown_problem(form)
+        if form.find_elements(By.CSS_SELECTOR, 'input[type="checkbox"]'):
+            self.capture_multi_select_problem()
 
     def capture_single_select_problem(self, form: WebElement):
         """
@@ -706,18 +542,18 @@ class JobsDBEasyApplier(BaseEasyApplier):
                     question_text = legend.text.strip()
                 except:
                     utils.printred(f"JobsDB: Could not find question text for single select {i+1}")
-                    continue
+                    raise ValueError("无法可靠解析雇主问题")
                 
                 if not question_text:
                     utils.printred(f"JobsDB: Empty question text for single select {i+1}")
-                    continue
+                    raise ValueError("无法可靠解析雇主问题")
                 
                 # 2. Extract all radio options
                 radio_inputs = fieldset.find_elements(By.CSS_SELECTOR, "input[type='radio']")
                 
                 if not radio_inputs:
                     utils.printred(f"JobsDB: No radio options found for single select {i+1}")
-                    continue
+                    raise ValueError("无法可靠解析雇主问题")
                 
                 options = {}
                 option_elements = {}
@@ -740,11 +576,11 @@ class JobsDBEasyApplier(BaseEasyApplier):
                             
                     except Exception as e:
                         utils.printred(f"JobsDB: Error extracting option {j+1}: {str(e)}")
-                        continue
+                        raise
                 
                 if not options:
                     utils.printred(f"JobsDB: No valid options found for single select {i+1}")
-                    continue
+                    raise ValueError("无法可靠解析雇主问题")
                 
                 # 3. Prepare question for AI
                 ai_question = {
@@ -780,11 +616,11 @@ class JobsDBEasyApplier(BaseEasyApplier):
                         
                 except Exception as e:
                     utils.printred(f"JobsDB: Error getting AI answer for single select {i+1}: {str(e)}")
-                    continue
+                    raise
                     
             except Exception as e:
                 utils.printred(f"JobsDB: Error processing single select problem {i+1}: {str(e)}")
-                continue
+                raise
         
         utils.printyellow("JobsDB: Finished processing all single select problems")
             
@@ -801,7 +637,9 @@ class JobsDBEasyApplier(BaseEasyApplier):
             label_section = form.find_elements(By.CSS_SELECTOR, "label[for^='question-']")
             answer_section = form.find_elements(By.CSS_SELECTOR, "select")
             
-            if not label_section or not answer_section:
+            if len(label_section) != len(answer_section) and answer_section:
+                raise ValueError("下拉问题与选项数量不匹配")
+            if not answer_section:
                 utils.printyellow("JobsDB: No dropdown problems found")
                 return
             
@@ -832,11 +670,11 @@ class JobsDBEasyApplier(BaseEasyApplier):
                                 
                         except Exception as e:
                             utils.printred(f"JobsDB: Error extracting option {j+1}: {str(e)}")
-                            continue
+                            raise
                     
                     if not options:
                         utils.printred(f"JobsDB: No valid options found for dropdown {i+1}")
-                        continue
+                        raise ValueError("无法可靠解析雇主问题")
                     
                     # Prepare question for AI
                     ai_question = {
@@ -875,11 +713,11 @@ class JobsDBEasyApplier(BaseEasyApplier):
                             
                     except Exception as e:
                         utils.printred(f"JobsDB: Error getting AI answer for dropdown {i+1}: {str(e)}")
-                        continue
+                        raise
                         
                 except Exception as e:
                     utils.printred(f"JobsDB: Error processing dropdown problem {i+1}: {str(e)}")
-                    continue
+                    raise
             
             utils.printyellow("JobsDB: Finished processing all dropdown problems")
             
@@ -998,7 +836,7 @@ class JobsDBEasyApplier(BaseEasyApplier):
                     
                     if not question_text:
                         print(f"JobsDB: Empty question text for multi-select {i+1}")
-                        continue
+                        raise ValueError("无法可靠解析雇主问题")
                     
                     # Convert to original format expected by AI
                     options = {}
@@ -1016,7 +854,7 @@ class JobsDBEasyApplier(BaseEasyApplier):
                     
                     if not options:
                         print(f"JobsDB: No valid checkbox options found for multi-select {i+1}")
-                        continue
+                        raise ValueError("无法可靠解析雇主问题")
                     
                     # 3. Prepare question for AI (maintaining original format)
                     ai_question = {
@@ -1053,15 +891,19 @@ class JobsDBEasyApplier(BaseEasyApplier):
                     utils.printyellow(f"JobsDB: AI selected options(raw): {ai_answer}")
                     utils.printyellow(f"JobsDB: AI selected options(normalized): {sorted(normalized_answer_keys)}")
                     
+                    if not normalized_answer_keys:
+                        raise ValueError("多选答案无法对应页面选项")
                     # 5. Select only required checkboxes.
                     # JobsDB may remember previous answers, so avoid toggling
                     # already selected options and avoid deselecting by click.
                     for option_key, checkbox_element in option_elements.items():
                         aria_checked = (checkbox_element.get_attribute("aria-checked") or "").strip().lower()
-                        is_selected = aria_checked == "true"
+                        is_selected = checkbox_element.is_selected() or aria_checked == "true"
                         should_be_selected = option_key in normalized_answer_keys
 
                         # Only click when this option should be selected but is not selected yet.
+                        if is_selected and not should_be_selected:
+                            raise ValueError("旧勾选与当前答案冲突，需人工核实")
                         if should_be_selected and not is_selected:
                             # Scroll to element
                             self.driver.execute_script("arguments[0].scrollIntoView({block:'center'});", checkbox_element)
@@ -1072,25 +914,25 @@ class JobsDBEasyApplier(BaseEasyApplier):
                             time.sleep(0.2)
 
                             # Verify using aria-checked; fallback to label click if needed.
-                            after_click = (checkbox_element.get_attribute("aria-checked") or "").strip().lower() == "true"
+                            after_click = checkbox_element.is_selected() or (checkbox_element.get_attribute("aria-checked") or "").strip().lower() == "true"
                             if not after_click:
                                 label_el = option_label_elements.get(option_key)
                                 if label_el is not None:
                                     self._click_with_retry(label_el)
                                     time.sleep(0.2)
-                                    after_click = (checkbox_element.get_attribute("aria-checked") or "").strip().lower() == "true"
+                                    after_click = checkbox_element.is_selected() or (checkbox_element.get_attribute("aria-checked") or "").strip().lower() == "true"
 
                             if after_click:
                                 print(f"JobsDB: Selected option {option_key}: {options[option_key]}")
                             else:
-                                utils.printred(f"JobsDB: Failed to select option {option_key}: {options[option_key]}")
+                                raise ValueError("多选框未成功勾选")
                     
                     print(f"JobsDB: Successfully processed multi-select problem {i+1}")
                         
                         
                 except Exception as e:
                     print(f"JobsDB: Error processing multi-select problem {i+1}: {str(e)}")
-                    continue
+                    raise
             
             print("JobsDB: Finished processing all multi-select problems")
             
@@ -1098,21 +940,11 @@ class JobsDBEasyApplier(BaseEasyApplier):
             print(f"JobsDB: Error in capture_multi_select_problem: {str(e)}")
             raise
   
-    def press_continuous_button(self, continuebutton: bool=True, reviewbutton: bool=False):
-        button: str = ''
-        
-        if continuebutton:
-            button='continue-button'
-        elif reviewbutton:
-            button='review-submit-application'
-        else:
-            raise Exception("Hey, button confiugration has problem")
-        wait = WebDriverWait(self.driver, 20)
-        btn: WebDriverWait = wait.until(
-            EC.element_to_be_clickable((By.CSS_SELECTOR, f"button[data-testid='{button}']"))
-        )
+    def press_continuous_button(self) -> None:
+        button = WebDriverWait(self.driver, 20).until(EC.element_to_be_clickable(
+            (By.CSS_SELECTOR, "button[data-testid='continue-button']")))
         self._require_application_page()
-        btn.click()
+        button.click()
 
     def _discard_application(self) -> None:
         """Discard JobsDB application and return to job listing"""

@@ -144,7 +144,7 @@ def daily_ranking(jobs, profile, facts, day: date, target: int, priority: int):
     ranked = []
     for job in jobs:
         key = f"{job.platform}/{job.get_platform_data('job_id')}"
-        if key in applied or job.apply_method == "Applied":
+        if key in applied or job.apply_method in {"Applied", "UnknownSubmission"}:
             continue
         match, fact = evaluate(job, profile, facts)
         if not match["excluded"] and (match["skills"] or match["role_match"]):

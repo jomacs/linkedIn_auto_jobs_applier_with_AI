@@ -44,7 +44,7 @@ class JobsDBJobManager:
     
     def _create_easy_applier_component(self):
         """Create JobsDB-specific easy applier component"""
-        return JobsDBEasyApplier(
+        bot = JobsDBEasyApplier(
             self.driver, 
             self.resume_path, 
             self.set_old_answers, 
@@ -52,6 +52,12 @@ class JobsDBJobManager:
             self.resume_generator_manager
         )
      
+        bot.max_jobs = self.parameters.get("max_jobs", 35)
+        bot.daily_limit = self.parameters.get("daily_limit", 50)
+        bot.style = self.parameters.get("style")
+        bot.allow_submit = self.parameters.get("allow_submit") is True
+        return bot
+
     def apply_jobs(self):
         """Apply to jobs using new card iteration method"""        
         # Use new iteration method directly - this processes all jobs on the page at once
