@@ -80,6 +80,35 @@ function advance(button) {
 """
 
 
+LINKEDIN_SAVED = """
+<button onclick="this.hidden=true; document.querySelector('div').hidden=false">Easy Apply</button>
+<div data-testid="dialog" hidden>
+<section><h2>Contact</h2><input type="tel" value="1234" required><button onclick="advance(this)">Next</button></section>
+</div><aside hidden><section hidden><h2>Questions</h2>
+<label for="exp">Years?</label><input type="number" required id="exp">
+<label for="language">Language?</label><select required id="language"><option value="">Select</option>
+<option>English</option></select>
+<fieldset><legend>Can you start?</legend>
+<input type="radio" name="start" id="yes" required><label for="yes">Yes</label>
+<input type="radio" name="start" id="no"><label for="no">No</label></fieldset>
+<button onclick="if(document.getElementById('exp').value==='1' && document.getElementById('language').value==='English' && document.getElementById('yes').checked) advance(this)">Next</button></section>
+<section hidden><h2>Resume</h2><button>Upload resume</button>
+<div><p>stale.docx</p><input type="radio" name="resume" checked></div>
+<div><p>original.docx</p><input type="radio" name="resume" id="cv"><label for="cv">Select</label></div>
+<button onclick="if(cv.checked) advance(this)">Review</button></section>
+<section hidden><p>original.docx</p>
+<button onclick="document.title='SENT'; this.parentNode.innerHTML='<h3>Your application was sent</h3>'">Submit application</button>
+</section></aside>
+<script>
+function advance(button) {
+    const next = document.querySelector('aside section');
+    next.hidden = false;
+    button.parentElement.replaceWith(next);
+}
+</script>
+"""
+
+
 def verify(driver: webdriver.Chrome, root: Path) -> None:
     cv = root / "sample.docx"
     Document().save(cv)
@@ -118,8 +147,24 @@ def verify(driver: webdriver.Chrome, root: Path) -> None:
     # 映射为本地虚构页面，只给业务层暴露预期的测试 URL。
     def local_page(url: str) -> None:
         assert url == job.link
-        navigate("data:text/html," + quote(LINKEDIN))
+        navigate("data:text/html," + quote(page))
+    page = LINKEDIN_SAVED
+    answers = {"Years?": "1", "Language?": "English", "Can you start?": "Yes"}
+    with patch.object(driver, "get", local_page), patch.object(type(driver), "current_url", job.link), \
+         patch("src.linkedin.resume_cache.remote_digest", side_effect=lambda d, row: (
+             package.checksum if "original.docx" in row.text else "different")):
+        assert review(driver, history, package, True, 2, cache_only=True) == "NEEDS_REVIEW"
+        assert driver.find_element("id", "exp").get_attribute("value") == ""
+        wrong = dict(answers, **{"Language?": "Unknown"})
+        assert review(driver, history, package, True, 2, cache_only=True, answers=wrong) == "NEEDS_REVIEW"
+        assert driver.find_element("id", "exp").get_attribute("value") == ""
+        assert review(driver, history, package, False, 2, cache_only=True, answers=answers) == "NEEDS_REVIEW"
+        assert "Submit application" in driver.find_element("tag name", "body").text
+        assert driver.title != "SENT"
+    page = LINKEDIN
     with patch.object(driver, "get", local_page), patch.object(type(driver), "current_url", job.link):
+        assert review(driver, history, package, True, 2, cache_only=True) == "NEEDS_REVIEW"
+        assert not driver.find_element("id", "resume-input").get_attribute("value")
         assert review(driver, history, package, False, 1) == "NEEDS_REVIEW"
         assert history.get("linkedin", "42").apply_method == "Easy Apply"
         assert review(driver, history, package, True, 2) == "SUCCESS"

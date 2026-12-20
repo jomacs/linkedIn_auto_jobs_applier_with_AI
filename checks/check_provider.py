@@ -41,11 +41,11 @@ class ProviderTests(unittest.TestCase):
         from types import SimpleNamespace
         from langchain_core.runnables import RunnableLambda
         from src.utils.simplifed_gpt import SimplifedGPT
-        replies = iter(["7", "B", "Languages", "A", "Unknown", "12"])
+        replies = iter(["8", "B", "Languages", "A", "Unknown", "12"])
         with patch("src.utils.simplifed_gpt.create_llm", return_value=RunnableLambda(lambda _: next(replies))):
             answerer = SimplifedGPT("fake")
         answerer.set_job_application_profile(SimpleNamespace(languages="English"))
-        job = {"title": "Engineer", "detailed_page": {"Intro": "Python"}}
+        job = {"title": "Engineer", "detailed_page": {"Intro": "Deliver Python APIs and build tools for LLM evaluation."}}
         self.assertTrue(answerer._decide_apply_strategy(job)["apply_decision"])
         self.assertEqual(answerer.job_info_parser(job)["selected_document_index"], "B")
         question = {"Question": "Language?", "options": {"A": "English"}}
@@ -54,3 +54,7 @@ class ProviderTests(unittest.TestCase):
             answerer.standard_simplified_profile_chain(question)
         with self.assertRaises(ValueError):
             answerer._decide_apply_strategy(job)
+        self.assertFalse(job["apply_decision"])
+        job["description"] = "This position requires at least 5 years of professional experience."
+        self.assertFalse(answerer._decide_apply_strategy(job)["apply_decision"])
+        self.assertEqual(job["decision_reason"], "experience requirement")

@@ -12,6 +12,8 @@ from selenium.webdriver.remote.webelement import WebElement
 from selenium.webdriver.support.ui import WebDriverWait
 
 from src.linkedin import scraper
+from src.linkedin.resume_cache import select_saved
+from src.linkedin.questions import complete_step
 from src.preparation.history import JobHistory, onsite_eligible
 from src.preparation.materials import check_resume, digest
 from src.utils.job import Job
@@ -69,53 +71,72 @@ def submit(driver: WebDriver, history: JobHistory, job: Job, button: WebElement,
 
 
 def review(driver: WebDriver, history: JobHistory, package: Package,
-           allow_submit: bool, daily_limit: int) -> str:
-    """只前进已识别的步骤。无文件框时不能证明选中的是当前简历。"""
-    # 审阅页可能已存在名为 Resume.pdf 的旧附件。只有本轮唯一的文件名才算回显。
+           allow_submit: bool, daily_limit: int, *, cache_only: bool = False,
+           answers: dict[str, str] | None = None) -> str:
+    """只前进已识别的步骤。审阅时必须回显经过验证的附件名。"""
     with TemporaryDirectory(prefix="resume-") as folder:
-        staged = Path(folder) / (Path(folder).name + package.resume.suffix)
+        staged = Path(folder) / ("Resume-" + package.checksum[:16] + package.resume.suffix)
         try:
-            return _advance(driver, history, package, allow_submit, daily_limit, staged)
+            return _advance(driver, history, package, allow_submit, daily_limit, staged, cache_only, answers or {})
         except TimeoutException:
             print("页面未显示可确认的申请步骤，请手动核实。")
             return "NEEDS_REVIEW"
 
 
 def _advance(driver: WebDriver, history: JobHistory, package: Package,
-             allow_submit: bool, daily_limit: int, staged: Path) -> str:
+             allow_submit: bool, daily_limit: int, staged: Path, cache_only: bool,
+             answers: dict[str, str]) -> str:
     job = package.job
     driver.get(job.link)
     wait = WebDriverWait(driver, 15)
     start = wait.until(scraper.easy_apply_button)
     require_job(driver.current_url, job)
     start.click()
-    uploaded = False
+    verified_name = ""
     visited = set()
-    for _ in range(6):
+    for _ in range(8):
         dialog, label, button = wait.until(scraper.dialog_step)
         require_job(driver.current_url, job)
-        if label in visited or scraper.needs_input(dialog):
+        key = scraper.step_key(dialog, label)
+        if key in visited:
             return "NEEDS_REVIEW"
-        visited.add(label)
+        visited.add(key)
         if label == "Submit application":
-            if not allow_submit or not uploaded or not button.is_enabled() or staged.name not in dialog.text:
+            if not verified_name or verified_name not in [line.strip() for line in dialog.text.splitlines()]:
+                print("审阅页未核实简历版本")
+                return "NEEDS_REVIEW"
+            print("审阅页已核实简历文件名")
+            if not allow_submit or not button.is_enabled() or scraper.needs_input(dialog):
                 return "NEEDS_REVIEW"
             return submit(driver, history, job, button, daily_limit)
-        if scraper.resume_step(dialog):
-            field = scraper.resume_input(dialog)
-            if uploaded or field is None:
-                print("需要手动核对并上传简历：", package.resume)
+        resume = scraper.resume_step(dialog)
+        if not complete_step(dialog, answers, resume) or scraper.needs_input(dialog):
+            print("需要核对该页问题、联系方式或选项")
+            return "NEEDS_REVIEW"
+        if resume:
+            if verified_name or package.checksum != digest(package.resume):
                 return "NEEDS_REVIEW"
-            shutil.copyfile(package.resume, staged)
-            if package.checksum != digest(staged):
-                raise ValueError("简历在打开职位后发生变化")
-            require_job(driver.current_url, job)
-            field.send_keys(str(staged.resolve()))
-            wait.until(lambda d: staged.name in (field.get_attribute("value") or ""))
-            uploaded = True
-        if not button.is_enabled():
+            verified_name = select_saved(driver, dialog, package.resume, package.checksum)
+            if verified_name:
+                print("已复用内容一致的 LinkedIn 简历")
+            else:
+                field = scraper.resume_input(dialog)
+                if cache_only or field is None or staged.name in dialog.text:
+                    print("无法核验站内简历，未上传")
+                    return "NEEDS_REVIEW"
+                shutil.copyfile(package.resume, staged)
+                if package.checksum != digest(staged):
+                    raise ValueError("简历在打开职位后发生变化")
+                require_job(driver.current_url, job)
+                field.send_keys(str(staged.resolve()))
+                wait.until(lambda d: staged.name in (field.get_attribute("value") or ""))
+                verified_name = staged.name
+        # 单页应用可能复用原有按钮。防止等待附件时 Next 已被改成最终提交。
+        if not button.is_enabled() or button.text.strip() != label:
             return "NEEDS_REVIEW"
         require_job(driver.current_url, job)
+        # 附件选择可能改变控件数量。使用点击前的最新状态判断是否换页。
+        previous = scraper.step_key(dialog, label)
         button.click()
-        wait.until(lambda d: scraper.changed_step(d, label))
+        wait.until(lambda d: scraper.changed_step(d, previous))
     return "NEEDS_REVIEW"

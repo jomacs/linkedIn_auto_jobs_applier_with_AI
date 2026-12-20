@@ -55,6 +55,7 @@ class JobsDBJobManager:
         bot.max_jobs = self.parameters.get("max_jobs", 35)
         bot.daily_limit = self.parameters.get("daily_limit", 50)
         bot.style = self.parameters.get("style")
+        bot.cache_only = self.parameters.get("cache_only") is True
         bot.allow_submit = self.parameters.get("allow_submit") is True
         return bot
 

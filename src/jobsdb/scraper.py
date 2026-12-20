@@ -59,7 +59,14 @@ def detail_panel(driver: WebDriver) -> WebElement | bool:
     return visible[0] if len(visible) == 1 else False
 
 
+def already_applied(panel: WebElement) -> bool:
+    # 初始 HTML 可能仍带着 Quick Apply，登录态加载后才会显示已投日期。
+    return any(line.strip().casefold().startswith("you applied on ") for line in panel.text.splitlines())
+
+
 def apply_link(sidebar: WebElement) -> WebElement | None:
+    if already_applied(sidebar):
+        return None
     for selector in ('a[data-automation="job-detail-apply"]', 'a[href*="/apply"]'):
         visible = [link for link in sidebar.find_elements(By.CSS_SELECTOR, selector)
                    if link.is_displayed() and link.is_enabled()]

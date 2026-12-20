@@ -32,6 +32,7 @@ logging.basicConfig(
 from src.utils.utils import chromeBrowserOptions
 from src.preparation.history import JobHistory, DEFAULT_HISTORY
 from src.linkedin.review import Package, review
+from src.linkedin.questions import load_answers
 
 # Windows consoles default to GBK/cp936 and crash on emoji prints (❌/✅/📍...).
 # Keep the console's native encoding (so Chinese still renders) but never raise
@@ -230,15 +231,17 @@ def run_jobsdb(email: str, password: str, parameters: dict, api_key: str) -> Non
         bot.start_apply()
 
 
-def run_linkedin(folder: Path, history_file: Path, submit: bool, daily_limit: int) -> None:
+def run_linkedin(folder: Path, history_file: Path, submit: bool, daily_limit: int,
+                 cache_only: bool = False, answers: Path | None = None) -> None:
     history = JobHistory(history_file)
     package = Package.load(folder, history)
+    confirmed = load_answers(answers, package.job.get_platform_data("job_id"))
     with init_browser() as browser:
         # 只用本机专用 Chrome 会话，不向 LinkedIn 传递 JobsDB 账号或密钥。
         browser.get("https://www.linkedin.com/feed/")
         if "/feed" not in browser.current_url:
             click.pause("请在专用浏览器中完成 LinkedIn 登录，然后按键继续")
-        status = review(browser, history, package, submit, daily_limit)
+        status = review(browser, history, package, submit, daily_limit, cache_only=cache_only, answers=confirmed)
         click.echo(f"LinkedIn {package.job.get_platform_data('job_id')} {status}")
         if status == "NEEDS_REVIEW":
             click.pause("请核对浏览器中的申请与附件，按键后关闭窗口")
@@ -257,23 +260,25 @@ def run_linkedin(folder: Path, history_file: Path, submit: bool, daily_limit: in
 @click.option("--style", type=click.Choice(list("ABCDEF")), help="固定文档组合")
 @click.option("--max-jobs", type=click.IntRange(min=1), default=35, show_default=True)
 @click.option("--daily-limit", type=click.IntRange(min=1), default=50, show_default=True)
+@click.option("--answers", type=click.Path(exists=True, dir_okay=False, path_type=Path), help="LinkedIn 已确认答案 JSON")
+@click.option("--cache-only", is_flag=True, help="只复用可核验的站内简历，不上传新简历。")
 @click.option("--submit", is_flag=True, help="允许最终提交。默认只到审阅，仍可能上传附件。")
 def main(resume: Path | None, platform: str, style: str | None, max_jobs: int,
          daily_limit: int, submit: bool, package: Path | None, history: Path,
-         provider: str | None, model: str | None) -> None:
+         provider: str | None, model: str | None, cache_only: bool, answers: Path | None) -> None:
     try:
         if platform == "linkedin":
             if not package or resume or style or provider or model:
                 raise click.UsageError("LinkedIn 请使用 --package 指定已审阅的材料目录，不接受文档或模型选项")
-            run_linkedin(package, history, submit, daily_limit)
+            run_linkedin(package, history, submit, daily_limit, cache_only, answers)
             return
-        if package:
-            raise click.UsageError("--package 仅用于 LinkedIn")
+        if package or answers:
+            raise click.UsageError("--package 和 --answers 仅用于 LinkedIn")
         secrets_file, config_file, text_cv, output = FileManager.validate_data_folder(Path("env"))
         parameters = ConfigValidator.validate_config(config_file)
         provider = provider or "xai"
         email, password, api_key = ConfigValidator.validate_secrets(secrets_file, provider)
-        parameters.update(provider=provider, model=model)
+        parameters.update(provider=provider, model=model, cache_only=cache_only)
         parameters.update(uploads=FileManager.file_paths_to_dict(resume, text_cv),
                           outputFileDirectory=output, allow_submit=submit, style=style,
                           max_jobs=max_jobs, daily_limit=daily_limit, history=history)

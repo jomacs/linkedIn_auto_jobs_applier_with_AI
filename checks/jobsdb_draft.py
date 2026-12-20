@@ -84,10 +84,12 @@ def answer_form(driver: WebDriver, job_id: str, page: str, folder: Path, seconds
 def open_draft(bot: JobsDBEasyApplier, job: Job) -> None:
     driver = bot.driver
     job_id = job.get_platform_data("job_id")
-    panel = WebDriverWait(driver, 15).until(detail_panel)
-    link = apply_link(panel)
-    if not bot._confirmed_button(link, job_id):
-        raise ValueError("申请按钮不符合目标职位")
+    # 职位详情有时先于账号的已投状态渲染。每次重新定位，禁止重复点击。
+    def ready(browser: WebDriver):
+        panel = detail_panel(browser)
+        link = apply_link(panel) if panel else None
+        return link if bot._confirmed_button(link, job_id) else False
+    link = WebDriverWait(driver, 12).until(ready)
     existing = set(driver.window_handles)
     link.click()
     WebDriverWait(driver, 20).until(lambda d: set(d.window_handles) != existing or "/apply" in d.current_url)

@@ -39,21 +39,57 @@ def easy_apply_button(driver: WebDriver) -> WebElement | bool:
 
 
 def dialog_step(driver: WebDriver) -> tuple[WebElement, str, WebElement] | bool:
-    dialogs = driver.find_elements(By.CSS_SELECTOR, '[data-testid="dialog"], .jobs-easy-apply-content')
-    visible = [d for d in dialogs if d.is_displayed()]
-    if len(visible) != 1:
+    # 只在同一弹窗里找唯一的前进按钮。重绘时只重新定位，不重试点击。
+    try:
+        dialogs = driver.find_elements(By.CSS_SELECTOR, '[data-testid="dialog"], [role="dialog"]')
+        visible = [d for d in dialogs if d.is_displayed()]
+        if not visible:
+            visible = [d for d in driver.find_elements(By.CSS_SELECTOR, ".jobs-easy-apply-content")
+                       if d.is_displayed()]
+        if len(visible) != 1:
+            return False
+        dialog = visible[0]
+        forward = [b for b in dialog.find_elements(By.TAG_NAME, "button")
+                   if b.is_displayed() and b.text.strip() in {"Next", "Review", "Submit application"}]
+        if len(forward) != 1:
+            return False
+        return dialog, forward[0].text.strip(), forward[0]
+    except StaleElementReferenceException:
         return False
-    dialog = visible[0]
-    forward = [b for b in dialog.find_elements(By.TAG_NAME, "button")
-               if b.is_displayed() and b.text.strip() in {"Next", "Review", "Submit application"}]
-    if len(forward) != 1:
-        return False
-    return dialog, forward[0].text.strip(), forward[0]
 
 
-def changed_step(driver: WebDriver, previous: str) -> bool:
-    step = dialog_step(driver)
-    return bool(step and step[1] != previous)
+def step_key(dialog: WebElement, label: str) -> tuple[str, ...]:
+    # 连续两步都可能叫 Next。只取结构和问题文本，不记录电话、邮箱和答案。
+    parts = [label]
+    for node in dialog.find_elements(By.CSS_SELECTOR, "h2,h3,legend,label,[role=heading],[role=progressbar]"):
+        if node.is_displayed():
+            parts.append(node.get_attribute("aria-valuenow") or node.text.strip())
+    parts.extend(node.get_attribute("type") or node.tag_name
+                 for node in dialog.find_elements(By.CSS_SELECTOR, "input,select,textarea"))
+    return tuple(parts)
+
+
+def changed_step(driver: WebDriver, previous: tuple[str, ...]) -> bool:
+    try:
+        step = dialog_step(driver)
+        return bool(step and step_key(step[0], step[1]) != previous)
+    except StaleElementReferenceException:
+        return False
+
+
+def resume_rows(dialog: WebElement) -> list[tuple[str, WebElement, WebElement]]:
+    """每个文件只关联最近的独立单选卡片，避免在整组里误选相邻简历。"""
+    rows = []
+    for radio in dialog.find_elements(By.CSS_SELECTOR, 'input[type="radio"]'):
+        containers = radio.find_elements(By.XPATH, './ancestor::*[.//p and count(.//input[@type="radio"])=1][1]')
+        if not containers or not containers[0].is_displayed():
+            continue
+        row = containers[0]
+        names = [p.text.strip() for p in row.find_elements(By.TAG_NAME, "p")
+                 if p.text.strip().lower().endswith((".pdf", ".docx", ".doc"))]
+        if len(names) == 1:
+            rows.append((names[0], radio, row))
+    return rows
 
 
 def needs_input(dialog: WebElement) -> bool:

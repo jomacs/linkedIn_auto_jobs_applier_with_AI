@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 import random
 import time
 import traceback
@@ -10,6 +11,7 @@ from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import WebDriverWait
 import src.utils.utils as utils
 from src.base.base_easy_applier import BaseEasyApplier
+from src.jobsdb.resume_cache import choose_cached
 from src.jobsdb.scraper import (apply_link, attachments_visible, checked_continue, detail_panel,
                                 ensure_selected_resume, listing_cards, read_detail_fields, step,
                                 success_page, wait_for_upload_fields)
@@ -57,6 +59,7 @@ class JobsDBEasyApplier(BaseEasyApplier):
         self.cover_letter_operator = CoverLetterPDF()
         self.logging_system: logBase = logBase(LOG_PATH)
         self.history = JobHistory(history_path or DEFAULT_HISTORY)
+        self.cache_only = False
         self.allow_submit = False
         self.daily_limit = 50
         self.max_jobs = 35
@@ -417,11 +420,20 @@ class JobsDBEasyApplier(BaseEasyApplier):
 
     def document_page_control(self) -> None:
         wait_for_upload_fields(self.driver)
-        self._upload_file(
-            "input#resume-fileFile[data-testid='file-input']",
-            self.cover_letter_operator.get_resume_path(),
-            "resume",
-        )
+        self._require_application_page()
+        op = self.cover_letter_operator
+        cached = choose_cached(self.driver, Path(op.get_resume_path()), Path("document_folder/submitted"))
+        if cached:
+            op.resume_path = str(cached.resolve())
+            print("已复用站内简历", cached.name)
+        elif self.cache_only:
+            raise ValueError("站内未找到唯一可核验的简历，未上传")
+        else:
+            self._upload_file(
+                "input#resume-fileFile[data-testid='file-input']",
+                op.get_resume_path(),
+                "resume",
+            )
         self._upload_file(
             "input#coverLetter-fileFile[data-testid='file-input']",
             self.cover_letter_operator.get_cover_letter_path(),

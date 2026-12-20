@@ -68,6 +68,8 @@ class LinkedInTests(unittest.TestCase):
                 (True, False, False, "NEEDS_REVIEW"), (False, True, False, "NEEDS_REVIEW"),
                 (True, True, True, "NEEDS_REVIEW"), (True, True, False, "SUCCESS")):
             dialog, button, finish = Mock(), Mock(), Mock()
+            dialog.find_elements.return_value = []
+            button.text = "Review"
             dialog.text = package.resume.name
             field = Mock()
             def attach(path: str) -> None:
@@ -79,6 +81,7 @@ class LinkedInTests(unittest.TestCase):
             with patch("src.linkedin.review.scraper") as dom:
                 dom.easy_apply_button.return_value = Mock()
                 dom.dialog_step.side_effect = [(dialog, "Review", button), (dialog, "Submit application", finish)]
+                dom.step_key.side_effect = lambda dialog, label: (label,)
                 dom.changed_step.return_value = True
                 dom.needs_input.return_value = False
                 dom.resume_step.return_value = True
@@ -118,3 +121,16 @@ class LinkedInTests(unittest.TestCase):
         result = cli("--platform", "linkedin", "--package", str(self.resume.parent),
                      "--history", str(self.history.path), "--help")
         self.assertIn("--package", result.stdout)
+
+    def test_answers_bound_to_platform_and_job(self) -> None:
+        from src.linkedin.questions import load_answers
+        path = self.resume.parent / "confirmed.json"
+        record = {"platform": "linkedin", "job_id": "45", "answers": {"Years?": "1"}}
+        path.write_text(json.dumps(record), encoding="utf8")
+        self.assertEqual(load_answers(path, "45"), record["answers"])
+        with self.assertRaises(ValueError):
+            load_answers(path, "46")
+        for invalid in ({"platform": "jobsdb"}, {"answers": {"Years?": "1\n2"}}, {"answers": []}):
+            path.write_text(json.dumps({**record, **invalid}), encoding="utf8")
+            with self.assertRaises(ValueError):
+                load_answers(path, "45")

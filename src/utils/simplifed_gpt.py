@@ -2,11 +2,10 @@ from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
 from src.utils.llm_providers import create_llm
 import src.utils.strings as strings
-
+from src.jobsdb.fit import SCREEN, block_reason, qualifies
 
 COMPANY_BLACKLIST = ["TCL"]
-JOB_TITLE_BLACKLIST = ["solution enginner", "manager"]
-THRESHOLD = 6
+
 
 class SimplifedGPT:
     def __init__(self, open_ai_key: str, model_name: str | None = None,
@@ -89,22 +88,26 @@ class SimplifedGPT:
         return job_info
 
     def _decide_apply_strategy(self, job_info: dict) -> dict:
-        """
-        Decide whether to apply for the job based on the job information. LLM should return a str of int value from 1 to 10,
-        and now decide when int large than 6, we will apply for the job, otherwise skip.
-        """
-        apply_decision_chain = self._create_chain(strings.apply_decision_template)
-        decision = apply_decision_chain.invoke({
-            "job_title": job_info["title"],
-            "job_description": job_info["detailed_page"],
-            "company_black_list": ", ".join(COMPANY_BLACKLIST),
-            "job_title_black_list": ", ".join(JOB_TITLE_BLACKLIST)
-        })
-        
-        score = int(decision.strip())
-        if not 1 <= score <= 10:
-            raise ValueError("岗位评分须在 1 到 10 之间")
-        print(f"Apply decision score: {score}")
-        job_info['apply_decision_score'] = decision.strip()
-        job_info['apply_decision'] = score >= THRESHOLD
+        """岗位硬条件优先。仅评分合格且信息足够的职位可继续。"""
+        # 若同一对象再次评分发生网络错误，不能沿用上一次的通过状态。
+        job_info.update(apply_decision=False, apply_decision_score="0", decision_reason="")
+        title = job_info["title"]
+        # 强调标签不一定是段落标题。优先用可见正文，避免分段器漏掉任职条件。
+        detail = job_info.get("description") or job_info.get("detailed_page") or ""
+        description = "\n".join(str(v) for v in detail.values()) if isinstance(detail, dict) else detail
+        reason = block_reason(title, description)
+        if job_info.get("company", "").casefold() in {s.casefold() for s in COMPANY_BLACKLIST}:
+            reason = "excluded company"
+        if reason:
+            job_info.update(apply_decision_score="0", apply_decision=False, decision_reason=reason)
+            return job_info
+        prompt = ChatPromptTemplate.from_messages([
+            ("system", SCREEN),
+            ("human", "Job title: {title}\nJob description:\n{description}"),
+        ])
+        response = (prompt | self.llm | StrOutputParser()).invoke(
+            {"title": title, "description": description}).strip()
+        if response not in {str(i) for i in range(1, 11)}:
+            raise ValueError("岗位评分须是 1 到 10 的单个整数")
+        job_info.update(apply_decision_score=response, apply_decision=qualifies(title, description, int(response)))
         return job_info
