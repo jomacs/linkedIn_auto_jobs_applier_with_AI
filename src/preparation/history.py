@@ -52,6 +52,10 @@ class JobHistory:
                     status TEXT NOT NULL CHECK(status IN ('UNKNOWN', 'SUCCESS')),
                     PRIMARY KEY (platform, job_id)
                 );
+                CREATE TABLE IF NOT EXISTS cleared_attempts (
+                    platform TEXT NOT NULL, job_id TEXT NOT NULL, day TEXT NOT NULL,
+                    PRIMARY KEY (platform, job_id, day)
+                );
                 CREATE TABLE IF NOT EXISTS observations (
                     platform TEXT NOT NULL, job_id TEXT NOT NULL, source TEXT NOT NULL,
                     observed_at TEXT NOT NULL, data TEXT NOT NULL,
@@ -75,9 +79,12 @@ class JobHistory:
                 # 仅导入带日期的历史记录。浏览器看到 Applied 不能推断申请日期。
                 if source == "jobsdb-log" and job.apply_method in {"Applied", "UnknownSubmission"}:
                     status = "SUCCESS" if job.apply_method == "Applied" else "UNKNOWN"
-                    db.execute("""INSERT INTO attempts VALUES (?,?,?,?)
+                    db.execute("""INSERT INTO attempts SELECT ?,?,?,?
+                                  WHERE ?='SUCCESS' OR NOT EXISTS (
+                                      SELECT 1 FROM cleared_attempts WHERE platform=? AND job_id=? AND day=?
+                                  )
                                   ON CONFLICT(platform, job_id) DO UPDATE SET status='SUCCESS'
-                                  WHERE excluded.status='SUCCESS'""", (*key, stamp[:10], status))
+                                  WHERE excluded.status='SUCCESS'""", (*key, stamp[:10], status, status, *key, stamp[:10]))
                 incoming = job.to_dict()
                 if incoming["apply_method"] == "UnknownSubmission":
                     incoming["apply_method"] = "Quick Apply"
@@ -143,6 +150,11 @@ class JobHistory:
     def resolve(self, platform: str, job_id: str, sent: bool) -> None:
         """只有明确的成功凭据或人工核实才可解除 UNKNOWN。"""
         with closing(self.connect()) as db, db:
+            # 旧日志只精确到天。记下已核实的日期，重复导入不能复活同一条未知记录。
+            if not sent:
+                db.execute("""INSERT OR IGNORE INTO cleared_attempts
+                              SELECT platform, job_id, day FROM attempts
+                              WHERE platform=? AND job_id=? AND status='UNKNOWN'""", (platform, job_id))
             action = "UPDATE attempts SET status='SUCCESS'" if sent else "DELETE FROM attempts"
             result = db.execute(action + " WHERE platform=? AND job_id=? AND status='UNKNOWN'",
                                 (platform, job_id))

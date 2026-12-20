@@ -7,7 +7,7 @@ import click
 from selenium import webdriver
 from selenium.webdriver.chrome.service import Service as ChromeService
 from webdriver_manager.chrome import ChromeDriverManager
-from selenium.common.exceptions import WebDriverException, TimeoutException
+from selenium.common.exceptions import WebDriverException
 
 import logging
 import logging.handlers
@@ -20,7 +20,7 @@ import logging.handlers
 # the file with a rotating handler (50 MB x 3).
 os.makedirs("log", exist_ok=True)
 logging.basicConfig(
-    level=logging.DEBUG,
+    level=logging.WARNING,
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
     handlers=[
         logging.handlers.RotatingFileHandler(
@@ -29,18 +29,9 @@ logging.basicConfig(
     ],
 )
 
-from lib_resume_builder_AIHawk import Resume
 from src.utils.utils import chromeBrowserOptions
-from src.utils.gpt import GPTAnswerer
-from src.linkedin.linkedIn_authenticator import LinkedInAuthenticator
-from src.linkedin.linkedIn_bot_facade import LinkedInBotFacade
-from src.linkedin.linkedIn_job_manager import LinkedInJobManager
-from src.jobsdb.jobsdb_authenticator import JobsDBAuthenticator
-from src.jobsdb.jobsdb_bot_facade import JobsDBBotFacade
-from src.jobsdb.jobsdb_job_manager import JobsDBJobManager
-from src.utils.job_application_profile import JobApplicationProfile
-from src.utils.simplifed_gpt import SimplifedGPT
-from src.utils.simplified_job_application_profile import SimplifiedJobApplicationProfile
+from src.preparation.history import JobHistory, DEFAULT_HISTORY
+from src.linkedin.review import Package, review
 
 # Windows consoles default to GBK/cp936 and crash on emoji prints (❌/✅/📍...).
 # Keep the console's native encoding (so Chinese still renders) but never raise
@@ -65,10 +56,13 @@ class ConfigValidator:
     @staticmethod
     def validate_yaml_file(yaml_path: Path) -> dict:
         try:
-            with open(yaml_path, 'r') as stream:
-                return yaml.safe_load(stream)
-        except yaml.YAMLError as exc:
-            raise ConfigError(f"Error reading file {yaml_path}: {exc}")
+            with open(yaml_path, encoding="utf-8-sig") as stream:
+                data = yaml.safe_load(stream)
+            if not isinstance(data, dict):
+                raise ConfigError(f"{yaml_path.name} 需要 YAML 映射")
+            return data
+        except yaml.YAMLError:
+            raise ConfigError(f"{yaml_path.name} 的 YAML 格式无效") from None
         except FileNotFoundError:
             raise ConfigError(f"File not found: {yaml_path}")
 
@@ -134,9 +128,9 @@ class ConfigValidator:
 
 
     @staticmethod
-    def validate_secrets(secrets_yaml_path: Path) -> tuple:
+    def validate_secrets(secrets_yaml_path: Path, provider: str = "xai") -> tuple[str, str, str]:
         secrets = ConfigValidator.validate_yaml_file(secrets_yaml_path)
-        mandatory_secrets = ['email', 'password', 'openai_api_key']
+        mandatory_secrets = ['email', 'password']
 
         for secret in mandatory_secrets:
             if secret not in secrets:
@@ -146,10 +140,16 @@ class ConfigValidator:
             raise ConfigError(f"Invalid email format in secrets file {secrets_yaml_path}.")
         if not secrets['password']:
             raise ConfigError(f"Password cannot be empty in secrets file {secrets_yaml_path}.")
-        if not secrets['openai_api_key']:
-            raise ConfigError(f"OpenAI API key cannot be empty in secrets file {secrets_yaml_path}.")
+        if provider not in {"xai", "deepseek"}:
+            raise ConfigError("不支持的模型供应商")
+        key = os.getenv(provider.upper() + "_API_KEY") or secrets.get(provider + "_api_key")
+        if provider == "xai" and not key:
+            # 仅兼容此项目原来的 xAI 配置。严禁将此值传给其他供应商。
+            key = secrets.get("openai_api_key")
+        if not isinstance(key, str) or not key.strip():
+            raise ConfigError(f"请配置 {provider.upper()}_API_KEY 或 {provider}_api_key")
+        return secrets["email"], str(secrets["password"]), key.strip()
 
-        return secrets['email'], str(secrets['password']), secrets['openai_api_key']
 
 class FileManager:
     @staticmethod
@@ -209,73 +209,74 @@ def init_browser() -> webdriver.Chrome:
     except Exception as e:
         raise RuntimeError(f"Failed to initialize browser: {str(e)}")
 
-def create_and_run_bot(email: str, password: str, parameters: dict, openai_api_key: str, platform: str = "linkedin"):
-    try:
-        with open(parameters['uploads']['plainTextResume'], "r", encoding='utf-8') as file:
-            plain_text_resume = file.read()
-        resume_object = Resume(plain_text_resume)
+def run_jobsdb(email: str, password: str, parameters: dict, api_key: str) -> None:
+    from lib_resume_builder_AIHawk import Resume
+    from src.jobsdb.jobsdb_authenticator import JobsDBAuthenticator
+    from src.jobsdb.jobsdb_bot_facade import JobsDBBotFacade
+    from src.jobsdb.jobsdb_job_manager import JobsDBJobManager
+    from src.utils.simplified_job_application_profile import SimplifiedJobApplicationProfile
+    from src.utils.simplifed_gpt import SimplifedGPT
 
-        if platform.lower() == "jobsdb":
-            # JobsDB flow: application answers come from env/backup.yaml (pre-filled
-            # profile). No interactive resume styling is required, so the LinkedIn
-            # resume generator (choose_style) is skipped entirely.
-            resume_generator_manager = None
-            with open(r"./env/backup.yaml", "r", encoding='utf-8') as file:
-                profile_yaml = file.read()
-            job_application_profile_object = SimplifiedJobApplicationProfile(profile_yaml)
-            gpt_answerer_component = SimplifedGPT(openai_api_key)
-        else:
-            # V1 只读取现有材料，不生成或重写经历。
-            resume_generator_manager = None
-            job_application_profile_object = JobApplicationProfile(plain_text_resume)
-            gpt_answerer_component = GPTAnswerer(openai_api_key)
-
-        browser = init_browser()
-
-        # Create platform-specific components
-        if platform.lower() == "jobsdb":
-            login_component = JobsDBAuthenticator(browser)
-            apply_component = JobsDBJobManager(browser)
-            bot = JobsDBBotFacade(login_component, apply_component)
-            print("Starting JobsDB job application bot...")
-        else:  # Default to LinkedIn
-            login_component = LinkedInAuthenticator(browser)
-            apply_component = LinkedInJobManager(browser)
-            bot = LinkedInBotFacade(login_component, apply_component)
-            print("Starting LinkedIn job application bot...")
-
+    resume = Resume(parameters["uploads"]["plainTextResume"].read_text(encoding="utf-8"))
+    profile = SimplifiedJobApplicationProfile(Path("env/backup.yaml").read_text(encoding="utf-8"))
+    answerer = SimplifedGPT(api_key, provider=parameters["provider"], model_name=parameters["model"])
+    with init_browser() as browser:
+        bot = JobsDBBotFacade(JobsDBAuthenticator(browser), JobsDBJobManager(browser))
         bot.set_secrets(email, password)
-        bot.set_job_application_profile_and_resume(job_application_profile_object, resume_object)
-        bot.set_gpt_answerer_and_resume_generator(gpt_answerer_component, resume_generator_manager)
+        bot.set_job_application_profile_and_resume(profile, resume)
+        bot.set_gpt_answerer_and_resume_generator(answerer, None)
         bot.set_parameters(parameters)
         bot.start_login()
         bot.start_apply()
-    except WebDriverException as e:
-        raise RuntimeError(f"WebDriver failed: {e}") from e
-    except Exception as e:
-        raise RuntimeError(f"Error running the bot: {str(e)}")
+
+
+def run_linkedin(folder: Path, history_file: Path, submit: bool, daily_limit: int) -> None:
+    history = JobHistory(history_file)
+    package = Package.load(folder, history)
+    with init_browser() as browser:
+        # 只用本机专用 Chrome 会话，不向 LinkedIn 传递 JobsDB 账号或密钥。
+        browser.get("https://www.linkedin.com/feed/")
+        if "/feed" not in browser.current_url:
+            click.pause("请在专用浏览器中完成 LinkedIn 登录，然后按键继续")
+        status = review(browser, history, package, submit, daily_limit)
+        click.echo(f"LinkedIn {package.job.get_platform_data('job_id')} {status}")
+        if status == "NEEDS_REVIEW":
+            click.pause("请核对浏览器中的申请与附件，按键后关闭窗口")
+        if status == "UNKNOWN":
+            raise click.ClickException("提交结果未知，已锁定。请核实后使用 resolve。")
 
 
 @click.command()
 @click.option("--platform", type=click.Choice(["linkedin", "jobsdb"]), required=True)
+@click.option("--package", type=click.Path(exists=True, file_okay=False, path_type=Path),
+              help="LinkedIn 需要 recommend 生成的版本目录")
+@click.option("--history", type=click.Path(dir_okay=False, path_type=Path), default=DEFAULT_HISTORY)
 @click.option("--resume", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option("--provider", type=click.Choice(["xai", "deepseek"]), help="仅 JobsDB 评分、选组合和答题，默认 xai")
+@click.option("--model", help="覆盖所选供应商的默认模型")
 @click.option("--style", type=click.Choice(list("ABCDEF")), help="固定文档组合")
 @click.option("--max-jobs", type=click.IntRange(min=1), default=35, show_default=True)
 @click.option("--daily-limit", type=click.IntRange(min=1), default=50, show_default=True)
 @click.option("--submit", is_flag=True, help="允许最终提交。默认只到审阅，仍可能上传附件。")
 def main(resume: Path | None, platform: str, style: str | None, max_jobs: int,
-         daily_limit: int, submit: bool) -> None:
+         daily_limit: int, submit: bool, package: Path | None, history: Path,
+         provider: str | None, model: str | None) -> None:
     try:
         if platform == "linkedin":
-            raise click.ClickException("LinkedIn 旧入口需更新。请先使用 collect 和 recommend。")
+            if not package or resume or style or provider or model:
+                raise click.UsageError("LinkedIn 请使用 --package 指定已审阅的材料目录，不接受文档或模型选项")
+            run_linkedin(package, history, submit, daily_limit)
+            return
+        if package:
+            raise click.UsageError("--package 仅用于 LinkedIn")
         secrets_file, config_file, text_cv, output = FileManager.validate_data_folder(Path("env"))
         parameters = ConfigValidator.validate_config(config_file)
-        email, password, api_key = ConfigValidator.validate_secrets(secrets_file)
-        if platform == "jobsdb":
-            os.environ["XAI_API_KEY"] = api_key
+        provider = provider or "xai"
+        email, password, api_key = ConfigValidator.validate_secrets(secrets_file, provider)
+        parameters.update(provider=provider, model=model)
         parameters.update(uploads=FileManager.file_paths_to_dict(resume, text_cv),
                           outputFileDirectory=output, allow_submit=submit, style=style,
-                          max_jobs=max_jobs, daily_limit=daily_limit)
-        create_and_run_bot(email, password, parameters, api_key, platform)
-    except (ConfigError, OSError, RuntimeError) as exc:
+                          max_jobs=max_jobs, daily_limit=daily_limit, history=history)
+        run_jobsdb(email, password, parameters, api_key)
+    except (ConfigError, OSError, RuntimeError, ValueError, WebDriverException) as exc:
         raise click.ClickException(str(exc)) from exc

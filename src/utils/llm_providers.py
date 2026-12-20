@@ -3,8 +3,7 @@ LLM provider interfaces for AIHawk.
 
 Both DeepSeek and OpenRouter expose OpenAI-compatible chat-completions
 endpoints, so a single ChatOpenAI-based adapter covers both; only ``base_url``,
-default model, and environment variable differ. The existing xAI (``ChatXAI``)
-and OpenAI (``ChatOpenAI``) paths are kept as-is.
+default model, and environment variable differ. xAI uses its own ChatXAI client.
 
 Usage::
 
@@ -22,8 +21,10 @@ import os
 from typing import Optional
 
 from langchain_openai import ChatOpenAI
+from langchain_core.language_models import BaseChatModel
 
 DEFAULT_MODELS = {
+    "xai": "grok-3-mini",
     "deepseek": "deepseek-chat",
     "openrouter": "deepseek/deepseek-chat-v3-0324",
 }
@@ -34,6 +35,7 @@ BASE_URLS = {
 }
 
 ENV_KEYS = {
+    "xai": ("XAI_API_KEY",),
     "deepseek": ("DEEPSEEK_API_KEY", "DEEPSEEK_KEY"),
     "openrouter": ("OPENROUTER_API_KEY", "OPEN_ROUTER_API_KEY"),
 }
@@ -59,16 +61,20 @@ def create_llm(
     model: Optional[str] = None,
     temperature: float = 0.4,
     **kwargs,
-) -> ChatOpenAI:
+) -> BaseChatModel:
     """
     Build a LangChain chat model for ``provider``.
 
-    :param provider: ``"deepseek"`` or ``"openrouter"``.
+    :param provider: ``"xai"``, ``"deepseek"`` or ``"openrouter"``.
     :param api_key: explicit key; falls back to the provider's env vars.
     :param model: override the provider's default model.
     :param temperature: sampling temperature (default 0.4, matching AIHawk).
     :param kwargs: forwarded to ``ChatOpenAI`` (e.g. ``max_tokens``).
     """
+    if provider == "xai":
+        from langchain_xai import ChatXAI
+        return ChatXAI(model=model or DEFAULT_MODELS[provider], api_key=api_key or get_api_key(provider),
+                       temperature=temperature, **kwargs)
     if provider not in BASE_URLS:
         raise ValueError(
             f"unsupported provider {provider!r}; choose from {sorted(BASE_URLS)}"

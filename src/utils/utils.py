@@ -51,9 +51,7 @@ def chromeBrowserOptions():
     ensure_chrome_profile()
     options = webdriver.ChromeOptions()
     options.add_argument("--start-maximized")  # Avvia il browser a schermo intero
-    options.add_argument("--no-sandbox")  # Disabilita la sandboxing per migliorare le prestazioni
     options.add_argument("--disable-dev-shm-usage")  # Utilizza una directory temporanea per la memoria condivisa
-    options.add_argument("--ignore-certificate-errors")  # Ignora gli errori dei certificati SSL
     options.add_argument("--disable-extensions")  # Disabilita le estensioni del browser
     options.add_argument("--disable-gpu")  # Disabilita l'accelerazione GPU
     options.add_argument("window-size=1200x800")  # Imposta la dimensione della finestra del browser
@@ -68,12 +66,10 @@ def chromeBrowserOptions():
     options.add_argument("--disable-plugins")  # Disabilita i plugin del browser
     options.add_argument("--disable-animations")  # Disabilita le animazioni
     options.add_argument("--disable-cache")  # Disabilita la cache 
-    options.add_experimental_option("excludeSwitches", ["enable-automation", "enable-logging"])  # Esclude switch della modalità automatica e logging
 
     # Preferenze per contenuti
     prefs = {
         "profile.default_content_setting_values.images": 2,  # Disabilita il caricamento delle immagini
-        "profile.managed_default_content_settings.stylesheets": 2,  # Disabilita il caricamento dei fogli di stile
     }
     options.add_experimental_option("prefs", prefs)
 

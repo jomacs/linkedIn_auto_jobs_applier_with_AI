@@ -17,6 +17,4 @@ openai==2.7.1
 python-dotenv
 pywin32==311; sys_platform == 'win32'
 regex==2024.7.24
-webdriver-manager==4.0.2
-click
 git+https://github.com/feder-cr/lib_resume_builder_AIHawk.git

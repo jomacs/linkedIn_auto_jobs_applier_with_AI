@@ -2,7 +2,9 @@
 # 完整应用依赖仍见 requirements.txt；Chrome、驱动、Writer 和 Poppler 属系统工具。
 selenium==4.9.1
 python-docx==1.2.0
-reportlab==5.1.0
-lxml==6.1.1
+reportlab==4.4.4
+lxml==6.2.1
+click>=8,<9
+webdriver-manager==4.0.2
 PyYAML>=6,<7
 pypdf>=6,<8

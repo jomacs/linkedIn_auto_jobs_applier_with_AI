@@ -91,6 +91,24 @@ class PreparationTests(unittest.TestCase):
                 self.assertEqual(doc.sections[0].header.paragraphs[0].text, result["company"])
         self.assertEqual(originals, [p.read_bytes() for p in (self.resume, self.letter)])
 
+    def test_unknown_token_and_readonly_source(self) -> None:
+        from src.preparation.templates import render_docx
+        with self.assertRaises(ValueError):
+            render_docx(self.resume, self.resume, {})
+        with self.assertRaises(ValueError):
+            render_docx(self.resume, self.path / "unfilled.docx", {"[[company]]": "A"})
+        self.assertFalse((self.path / "unfilled.docx").exists())
+
+    def test_pdf_preserved(self) -> None:
+        from pypdf import PdfWriter
+        pdf = self.path / "source.pdf"
+        writer = PdfWriter()
+        writer.add_blank_page(width=300, height=500)
+        writer.write(pdf)
+        self.invoke("collect", "--snapshot", str(self.listing))
+        self.invoke("recommend", *self.inputs[:8], "--resume", str(pdf), "--cover-template", str(self.letter))
+        self.assertEqual(next(self.path.rglob("Resume.pdf")).read_bytes(), pdf.read_bytes())
+
     def test_step_validation(self) -> None:
         for count in (4, 2):
             if count == 2:

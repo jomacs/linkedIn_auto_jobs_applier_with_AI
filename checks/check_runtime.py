@@ -33,6 +33,19 @@ class RuntimeTests(unittest.TestCase):
         self.bot.daily_limit = 2
         self.bot.allow_submit = True
         self.bot._application_job_id = "123"
+        self.bot.cover_letter_operator = Mock()
+        self.bot.cover_letter_operator.get_resume_path.return_value = "Resume.pdf"
+        self.bot.cover_letter_operator.get_cover_letter_path.return_value = "Cover Letter.pdf"
+        self.bot.driver.find_elements.return_value = []
+        self.bot.driver.find_element.return_value.text = "Resume.pdf\nCover Letter.pdf"
+
+    def test_empty_listing_reports_error(self) -> None:
+        self.bot.driver.find_elements.return_value = []
+        with patch(MOD + ".WebDriverWait") as wait:
+            wait.return_value.until.side_effect = TimeoutException()
+            with self.assertRaises(RuntimeError):
+                self.bot.iterate_and_apply_jobs()
+        self.bot.logging_system.stop.assert_called_once()
 
     def test_strict_page_limit(self) -> None:
         self.bot._get_all_job_cards = Mock(return_value=list(range(1, 59)))
@@ -118,6 +131,22 @@ class RuntimeTests(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=2) as pool:
             self.assertEqual(sum(pool.map(lambda _: self.history.reserve("jobsdb", "123", 1), range(2))), 1)
 
+    def test_no_cover_letter_in_review(self) -> None:
+        self.bot.driver.current_url = self.job.link + "/apply/review"
+        self.bot.driver.find_element.return_value.text = "Resume.pdf"
+        button = Mock()
+        self.assertEqual(self.bot.submit_review(button), "NEEDS_REVIEW")
+        button.click.assert_not_called()
+        self.assertFalse(self.history.attempts(date.today()))
+
+    def test_import_after_manual_resolution(self) -> None:
+        row = legacy_job({"job_id": "123", "submission_status": "UNKNOWN"})
+        for index in range(2):
+            self.history.save([row], "jobsdb-log", "2026-12-12T00:00:00+00:00")
+            if index == 0:
+                self.history.resolve("jobsdb", "123", sent=False)
+        self.assertTrue(self.history.reserve("jobsdb", "123", 1))
+
     def test_review_guard(self) -> None:
         self.bot.driver.current_url = self.job.link + "/apply/profile"
         button = Mock()
@@ -137,7 +166,6 @@ class RuntimeTests(unittest.TestCase):
         self.bot._listing_url = "https://hk.jobsdb.com/jobs"
         self.bot.style = "B"
         self.bot.resume_path = None
-        self.bot.cover_letter_operator = Mock()
 
         def visit(suffix: str) -> None:
             driver.current_url = self.job.link + "/apply" + suffix
@@ -162,6 +190,16 @@ class RuntimeTests(unittest.TestCase):
         log.add_log_job({"id": object()})
         with self.assertRaises(RuntimeError):
             log.stop()
+
+    def test_ambiguous_options_stop_form(self) -> None:
+        from src.jobsdb.jobsdb_easy_applier import answer_keys
+        choices = {"A": "Python", "B": "Java", "C": "None of these"}
+        self.assertEqual(answer_keys(["a", " Java "], choices, multiple=True), {"A", "B"})
+        for answer in (["A", "B"], ["maybe A"], ["Z"], [], ["UNKNOWN"]):
+            with self.assertRaises(ValueError):
+                answer_keys(answer, choices)
+        with self.assertRaises(ValueError):
+            answer_keys(["C", "A"], choices, multiple=True)
 
     def test_invalid_question_stops_form(self) -> None:
         self.bot.capture_single_select_problem = Mock(side_effect=ValueError("bad answer"))

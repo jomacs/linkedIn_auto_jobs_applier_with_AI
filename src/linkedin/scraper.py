@@ -24,3 +24,54 @@ def read_job_tiles(driver: WebDriver) -> list[WebElement]:
     if not containers:
         raise ListingStructureError("未找到 LinkedIn 卡片容器 scaffold-layout__list-container")
     return containers[0].find_elements(By.CLASS_NAME, "jobs-search-results__list-item")
+
+
+# 下列选择器只面向当前职位及唯一可见的申请弹窗。
+def easy_apply_button(driver: WebDriver) -> WebElement | bool:
+    buttons = driver.find_elements(By.XPATH, '//button[normalize-space(.)="Easy Apply"]')
+    visible = [b for b in buttons if b.is_displayed() and b.is_enabled()]
+    return visible[0] if len(visible) == 1 else False
+
+
+def dialog_step(driver: WebDriver) -> tuple[WebElement, str, WebElement] | bool:
+    dialogs = driver.find_elements(By.CSS_SELECTOR, '[data-testid="dialog"], .jobs-easy-apply-content')
+    visible = [d for d in dialogs if d.is_displayed()]
+    if len(visible) != 1:
+        return False
+    dialog = visible[0]
+    forward = [b for b in dialog.find_elements(By.TAG_NAME, "button")
+               if b.is_displayed() and b.text.strip() in {"Next", "Review", "Submit application"}]
+    if len(forward) != 1:
+        return False
+    return dialog, forward[0].text.strip(), forward[0]
+
+
+def changed_step(driver: WebDriver, previous: str) -> bool:
+    step = dialog_step(driver)
+    return bool(step and step[1] != previous)
+
+
+def needs_input(dialog: WebElement) -> bool:
+    controls = dialog.find_elements(By.CSS_SELECTOR, 'input:invalid, textarea:invalid, select:invalid, [aria-invalid="true"]')
+    return any(c.is_displayed() and c.get_attribute("type") != "file" for c in controls)
+
+
+def resume_step(dialog: WebElement) -> bool:
+    return bool(dialog.find_elements(By.XPATH, './/button[normalize-space(.)="Upload resume"]')
+                or dialog.find_elements(By.CSS_SELECTOR, 'input[type="file"]'))
+
+
+def resume_input(dialog: WebElement) -> WebElement | None:
+    fields = dialog.find_elements(By.CSS_SELECTOR, 'input[type="file"]')
+    if len(fields) != 1 or not dialog.find_elements(By.XPATH, './/button[normalize-space(.)="Upload resume"]'):
+        return None
+    # 弹窗也可能只有求职信的文件框。要求控件自身明确标注 resume。
+    field = fields[0]
+    labels = " ".join(field.get_attribute(key) or "" for key in ("name", "id", "aria-label", "data-testid"))
+    if "resume" not in labels.lower() or "cover" in labels.lower() or not field.is_enabled():
+        return None
+    return field
+
+
+def sent_notice(driver: WebDriver) -> bool:
+    return any(h.is_displayed() for h in driver.find_elements(By.XPATH, '//h3[contains(.,"application was sent")]'))

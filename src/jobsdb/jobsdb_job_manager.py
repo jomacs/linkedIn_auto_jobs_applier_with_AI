@@ -49,7 +49,7 @@ class JobsDBJobManager:
             self.resume_path, 
             self.set_old_answers, 
             self.gpt_answerer, 
-            self.resume_generator_manager
+            self.resume_generator_manager, history_path=self.parameters.get("history")
         )
      
         bot.max_jobs = self.parameters.get("max_jobs", 35)
