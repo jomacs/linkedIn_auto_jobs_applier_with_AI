@@ -1,3 +1,6 @@
+> **⚠️ 注意（2026-12-20）**：本 README 的安装 / 配置 / 运行章节已过时（写的是 `data_folder/` 与 `--data_folder`；实际代码固定用 `env/`，参数只有 `--platform` / `--resume`）。
+> 当前交接入口、状态与运行方式请看 **[markdown/README.md](markdown/README.md)**；设计与历史文档在 `markdown/design/`。
+
 <div align="center">
   <img src="./assets/linkedin_aihawk.png" width="300" alt="Job Application Automation Tool">
 </div>

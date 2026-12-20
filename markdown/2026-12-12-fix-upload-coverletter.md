@@ -3,6 +3,7 @@
 > 阶段总结，供无上下文的接手者阅读。
 > 分支 `fix/upload-coverletter`（提交 `c8edf4b`），基于旧 `main`（`e598b44`）。
 > ⚠️ 远端 `origin/main` 已前进到 `1bf9301`（`vibe update` + `yep yep`），带了一套新的"本地准备流程"（`prepare_jobs.py` + `src/preparation/*`）。本分支**尚未与之合并**，合并风险见第 4 节。
+> 📌 2026-12-20：已整理交接文档，入口见 [`README.md`](README.md)；分支 HEAD 现为 `29d48d8`（仅追加本文件），代码修复仍为 `c8edf4b`。
 
 ---
 
