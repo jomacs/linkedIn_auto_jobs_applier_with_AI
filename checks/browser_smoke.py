@@ -26,8 +26,10 @@ JOBSDB = """
 <a data-automation="job-detail-apply" href="https://hk.jobsdb.com/job/123/apply"
    onclick="show('apply'); return false">Quick Apply</a></div>
 <div hidden id="apply">
-<input id="resume-fileFile" type="file" data-testid="file-input" hidden>
-<input id="coverLetter-fileFile" type="file" data-testid="file-input" hidden>
+<input id="resume-fileFile" type="file" data-testid="file-input" hidden
+       onchange="this.nextElementSibling.textContent=this.files[0].name"><span></span>
+<input id="coverLetter-fileFile" type="file" data-testid="file-input" hidden
+       onchange="this.nextElementSibling.textContent=this.files[0].name"><span></span>
 <button data-testid="continue-button" onclick="show('role-requirements')">Continue</button></div>
 <div hidden id="role-requirements">
 <form>
@@ -41,16 +43,17 @@ JOBSDB = """
 <button data-testid="continue-button"
  onclick="if(document.getElementById('r1').checked && document.querySelector('select').value==='en')show('profile')">Continue</button>
 </div>
-<div hidden id="profile">
+<div hidden id="profile"><span data-automation="add-role">Add role</span>
 <button data-testid="continue-button" onclick="show('review')">Continue</button></div>
 <div hidden id="review">
-<p id="names"></p>
+<span data-testid="resume-upload"></span><span data-testid="cover-letter-upload"></span>
 <button data-testid="review-submit-application" onclick="show('success')">Submit</button></div>
 <script>
 function show(id) {
   if (id === 'profile') {
-    document.getElementById('names').textContent =
-      [...document.querySelectorAll('input[type=file]')].map(i=>i.files[0].name).join(' ');
+    const fields = document.querySelectorAll('input[type=file]');
+    document.querySelector('[data-testid="resume-upload"]').textContent = fields[0].files[0].name;
+    document.querySelector('[data-testid="cover-letter-upload"]').textContent = fields[1].files[0].name;
   }
   document.querySelectorAll('button[data-testid="continue-button"]').forEach(b=>{
     if(!b.parentElement.hidden) b.remove();

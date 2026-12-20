@@ -36,10 +36,12 @@ class RuntimeTests(unittest.TestCase):
         self.bot.cover_letter_operator = Mock()
         self.bot.cover_letter_operator.get_resume_path.return_value = "Resume.pdf"
         self.bot.cover_letter_operator.get_cover_letter_path.return_value = "Cover Letter.pdf"
-        self.bot.driver.find_elements.return_value = []
+        self.bot.driver.find_elements.side_effect = lambda by, q: (
+            [Mock()] if "resume-upload" in q or "cover-letter-upload" in q else [])
         self.bot.driver.find_element.return_value.text = "Resume.pdf\nCover Letter.pdf"
 
     def test_empty_listing_reports_error(self) -> None:
+        self.bot.driver.find_elements.side_effect = None
         self.bot.driver.find_elements.return_value = []
         with patch(MOD + ".WebDriverWait") as wait:
             wait.return_value.until.side_effect = TimeoutException()

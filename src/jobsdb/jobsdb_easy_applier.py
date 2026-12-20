@@ -10,7 +10,9 @@ from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import WebDriverWait
 import src.utils.utils as utils
 from src.base.base_easy_applier import BaseEasyApplier
-from src.jobsdb.scraper import apply_link, attachments_visible, detail_panel, listing_cards, read_detail_fields, success_page
+from src.jobsdb.scraper import (apply_link, attachments_visible, checked_continue, detail_panel,
+                                ensure_selected_resume, listing_cards, read_detail_fields, step,
+                                success_page, wait_for_upload_fields)
 from datetime import date
 from src.jobsdb.snapshot import read_jobs
 from src.preparation.history import DEFAULT_HISTORY, JobHistory, legacy_job, onsite_eligible
@@ -413,10 +415,8 @@ class JobsDBEasyApplier(BaseEasyApplier):
                 or not (destination.path == base or destination.path.startswith(base + "/"))):
             raise ValueError("当前页面不是该职位的 JobsDB 站内申请页")
 
-    def document_page_control(self):
-        """
-        resume selection and cover letter upload
-        """
+    def document_page_control(self) -> None:
+        wait_for_upload_fields(self.driver)
         self._upload_file(
             "input#resume-fileFile[data-testid='file-input']",
             self.cover_letter_operator.get_resume_path(),
@@ -427,7 +427,8 @@ class JobsDBEasyApplier(BaseEasyApplier):
             self.cover_letter_operator.get_cover_letter_path(),
             "cover letter",
         )
-        
+        resume_name = os.path.basename(self.cover_letter_operator.get_resume_path())
+        ensure_selected_resume(self.driver, resume_name)
         self.press_continuous_button()
 
     def _upload_file(self, file_input_selector: str, doc_path: str, label: str) -> None:
@@ -463,6 +464,9 @@ class JobsDBEasyApplier(BaseEasyApplier):
         file_name = os.path.basename(doc_path).lower()
         WebDriverWait(self.driver, 20).until(
             lambda d: file_name in (file_input.get_attribute("value") or "").lower()
+        )
+        WebDriverWait(self.driver, 25).until(
+            lambda d: file_name in d.find_element(By.TAG_NAME, "body").text.lower()
         )
         utils.printyellow(f"JobsDB: {label} upload confirmed")
 
@@ -867,10 +871,12 @@ class JobsDBEasyApplier(BaseEasyApplier):
             raise
   
     def press_continuous_button(self) -> None:
-        button = WebDriverWait(self.driver, 20).until(EC.element_to_be_clickable(
+        expected = step(self.driver, self._application_job_id)
+        if expected == "/review":
+            raise ValueError("审阅页不能通过 Continue 推进")
+        WebDriverWait(self.driver, 20).until(EC.element_to_be_clickable(
             (By.CSS_SELECTOR, "button[data-testid='continue-button']")))
-        self._require_application_page()
-        button.click()
+        checked_continue(self.driver, self._application_job_id, expected)
 
     def _discard_application(self) -> None:
         """Discard JobsDB application and return to job listing"""
